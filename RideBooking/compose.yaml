@@ -1,0 +1,44 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rides}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rides-demo}
+    ports: ["127.0.0.1:15672:15672"]
+    volumes: ["rabbitdata:/var/lib/rabbitmq"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+  api:
+    build: {context: ., args: {PROJECT: TripApi}}
+    environment: &common
+      ASPNETCORE_URLS: http://+:8080
+      DB_PATH: /data/rides.db
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-rides}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rides-demo}
+      DATA_PROTECTION_PATH: /data/keys
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    ports: ["127.0.0.1:5000:8080"]
+    volumes: ["ridedata:/data"]
+    depends_on: {rabbitmq: {condition: service_healthy}}
+    restart: unless-stopped
+  worker:
+    build: {context: ., args: {PROJECT: MatchingWorker}}
+    environment: *common
+    volumes: ["ridedata:/data"]
+    depends_on: {rabbitmq: {condition: service_healthy}}
+    restart: unless-stopped
+  notifications:
+    build: {context: ., args: {PROJECT: NotificationService}}
+    environment: *common
+    ports: ["127.0.0.1:5001:8080"]
+    volumes: ["ridedata:/data"]
+    depends_on: {rabbitmq: {condition: service_healthy}}
+    restart: unless-stopped
+volumes:
+  ridedata:
+  rabbitdata:

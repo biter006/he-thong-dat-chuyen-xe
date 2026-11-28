@@ -1,0 +1,28 @@
+@api = http://localhost:5000
+
+### Tạo chuyến
+POST {{api}}/trips
+Content-Type: application/json
+
+{"userId":1,"pickup":"Trường ICTU","destination":"Bến xe Thái Nguyên"}
+
+### Xem chuyến (thay số 1 bằng ID vừa tạo)
+GET {{api}}/trips/1
+
+### Lịch sử
+GET {{api}}/users/1/trips
+
+### Tài xế khả dụng
+GET {{api}}/drivers/available
+
+### Bắt đầu chuyến đã ghép
+PATCH {{api}}/trips/1/status
+Content-Type: application/json
+
+{"status":"InProgress"}
+
+### Hoàn thành
+PATCH {{api}}/trips/1/status
+Content-Type: application/json
+
+{"status":"Completed"}

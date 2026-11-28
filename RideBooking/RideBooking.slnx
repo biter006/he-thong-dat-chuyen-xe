@@ -1,0 +1,1 @@
+<Solution><Project Path="Shared/Shared.csproj" /><Project Path="TripApi/TripApi.csproj" /><Project Path="MatchingWorker/MatchingWorker.csproj" /><Project Path="NotificationService/NotificationService.csproj" /></Solution>
