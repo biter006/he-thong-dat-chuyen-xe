@@ -20,8 +20,8 @@ public static class Store
         CREATE TABLE IF NOT EXISTS drivers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, available INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS trips(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id), pickup TEXT NOT NULL, destination TEXT NOT NULL, status TEXT NOT NULL, driver_id INTEGER REFERENCES drivers(id), created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, routing_key TEXT NOT NULL, payload TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0);
-        INSERT OR IGNORE INTO users VALUES(1,'Nguyễn An'),(2,'Trần Bình');
-        INSERT OR IGNORE INTO drivers VALUES(1,'Nguyễn Văn Nam',1),(2,'Lê Thị Hoa',1),(3,'Trần Minh',1);
+        INSERT OR IGNORE INTO users(id,name) VALUES(1,'Nguyễn An'),(2,'Trần Bình');
+        INSERT OR IGNORE INTO drivers(id,name,available) VALUES(1,'Nguyễn Văn Nam',1),(2,'Lê Thị Hoa',1),(3,'Trần Minh',1);
         """);
         ManagementStore.Init(c);
     }

@@ -197,6 +197,8 @@ public static class ManagementStore
         """, ("@now", DateTimeOffset.UtcNow.ToString("O")));
         Exec(connection, "UPDATE drivers SET vehicle_id=(SELECT id FROM vehicles WHERE plate=CASE drivers.id WHEN 1 THEN '20A-000.01' WHEN 2 THEN '20A-000.02' WHEN 3 THEN '20A-000.03' END) WHERE vehicle_id IS NULL AND id BETWEEN 1 AND 3");
         Exec(connection, "UPDATE drivers SET status='Active' WHERE status IS NULL OR status=''");
+        Exec(connection, "UPDATE vehicles SET status='Assigned' WHERE status='Active' AND EXISTS(SELECT 1 FROM drivers WHERE drivers.vehicle_id=vehicles.id AND drivers.status='Active')");
+        Exec(connection, "UPDATE vehicles SET status='Busy' WHERE EXISTS(SELECT 1 FROM trips WHERE trips.vehicle_id=vehicles.id AND trips.status IN ('Matched','InProgress'))");
         Exec(connection, "COMMIT");
         }
         catch { try { Exec(connection, "ROLLBACK"); } catch { } throw; }
