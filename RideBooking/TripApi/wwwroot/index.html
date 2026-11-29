@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RideBooking · Tuần 1</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <span>ĐỀ TÀI 17 · TUẦN 1</span>
+      <h1>Đặt chuyến xe</h1>
+      <p>Tuần này, hành khách gửi yêu cầu và xem lại các chuyến đã đặt.</p>
+    </header>
+    <section>
+      <h2>Tạo chuyến mới</h2>
+      <label>Hành khách
+        <select id="passenger" aria-label="Chọn hành khách"></select>
+      </label>
+      <label>Điểm đón
+        <input id="pickup" maxlength="200" placeholder="Ví dụ: Trường ICTU">
+      </label>
+      <label>Điểm đến
+        <input id="destination" maxlength="200" placeholder="Ví dụ: Bến xe Thái Nguyên">
+      </label>
+      <button id="create">Đặt chuyến</button>
+      <p id="message" role="status"></p>
+    </section>
+    <section>
+      <div class="heading">
+        <h2>Lịch sử chuyến</h2>
+        <button class="secondary" id="refresh">Tải lại</button>
+      </div>
+      <div id="trips" aria-live="polite">Đang tải...</div>
+    </section>
+    <footer>Phiên bản Tuần 1 · ASP.NET Core · SQLite</footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

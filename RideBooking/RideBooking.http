@@ -1,0 +1,19 @@
+@api = http://localhost:5000
+
+### API còn hoạt động không?
+GET {{api}}/health
+
+### Danh sách hành khách mẫu
+GET {{api}}/passengers
+
+### Tạo chuyến
+POST {{api}}/trips
+Content-Type: application/json
+
+{"userId":1,"pickup":"Trường ICTU","destination":"Bến xe Thái Nguyên"}
+
+### Xem chuyến (thay 1 bằng ID vừa tạo)
+GET {{api}}/trips/1
+
+### Lịch sử chuyến của hành khách 1
+GET {{api}}/users/1/trips
