@@ -1,54 +1,50 @@
-# Đề tài 17 · RideBooking · Tuần 1
+# Đề tài 17 · RideBooking · Tuần 2
 
-Đây là mốc đầu tiên của dự án: một ứng dụng nhỏ để hiểu luồng đặt chuyến trước khi thêm các dịch vụ phân tán ở những tuần sau.
-
-## Tuần 1 làm được gì?
-
-- Trang web cho chọn một trong hai hành khách mẫu, nhập điểm đón và điểm đến.
-- API kiểm tra dữ liệu, tạo chuyến với trạng thái `Requested`, xem chi tiết và xem lịch sử chuyến của hành khách.
-- SQLite lưu hành khách và chuyến; khởi động lại ứng dụng vẫn giữ dữ liệu.
-- Không cần Docker, RabbitMQ hay SignalR trong mốc này.
-
-## Luồng dễ hiểu
-
-1. Người dùng điền biểu mẫu trên trang.
-2. Trình duyệt gửi `POST /trips` đến Trip API.
-3. API kiểm tra dữ liệu rồi nhờ `Store` ghi chuyến vào SQLite.
-4. API trả lại chuyến vừa tạo; trang gọi `GET /users/{id}/trips` để cập nhật lịch sử.
+Mốc Tuần 2 nối tiếp phần đặt chuyến và lưu SQLite của Tuần 1. Thêm danh sách tài xế, phương tiện, gán xe cho tài xế và điều phối thủ công chuyến đang chờ.
 
 ## Chạy ứng dụng
 
-Cần cài .NET SDK 10. Mở PowerShell tại thư mục `RideBooking`, sau đó chạy:
+Cần cài .NET SDK 10. Mở PowerShell ở thư mục `RideBooking` rồi chạy:
 
 ```powershell
 dotnet run --project TripApi -- --urls http://localhost:5000
 ```
 
-Mở <http://localhost:5000>. Dữ liệu cục bộ được lưu ở `RideBooking/data/rides-week1.db`.
+Mở trang đặt chuyến tại <http://localhost:5000> và trang điều phối tại <http://localhost:5000/operations.html>. Dữ liệu được lưu trong `RideBooking/data/rides-week1.db`. Cơ sở dữ liệu tự tạo dữ liệu mẫu cho hai hành khách, hai tài xế và ba xe khi chạy lần đầu.
 
-## Thử API
+## Luồng điều phối
 
-Mở `RideBooking.http` bằng extension REST Client trong VS Code, hoặc dùng PowerShell:
+1. Hành khách đặt chuyến; chuyến mới có trạng thái `Requested`.
+2. Điều phối viên thêm tài xế và xe nếu cần, rồi gán một xe cho mỗi tài xế.
+3. Với chuyến đang chờ, chọn tài xế đang rảnh và nhấn **Phân công**. Một tài xế không thể nhận hai chuyến cùng lúc và cần có xe.
+4. Điều phối viên chuyển chuyến sang `InProgress`, sau đó `Completed`; tài xế tự trở lại trạng thái rảnh. Chuyến cũng có thể bị hủy.
 
-```powershell
-$body = @{ userId = 1; pickup = 'Trường ICTU'; destination = 'Bến xe Thái Nguyên' } | ConvertTo-Json
-Invoke-RestMethod http://localhost:5000/trips -Method Post -ContentType 'application/json' -Body $body
-Invoke-RestMethod http://localhost:5000/users/1/trips
-```
+Thông tin tài xế trong mốc này gồm tên, điện thoại, số bằng lái và ngày hết hạn. Hồ sơ có thể tạm nghỉ/kích hoạt. Xe có biển số, dòng xe và số ghế. Đây là trang học tập chạy cục bộ; đăng nhập, phân quyền, RabbitMQ và SignalR được bổ sung ở các mốc sau.
 
-API chính:
+## API
 
 | Phương thức | Đường dẫn | Công dụng |
 |---|---|---|
 | GET | `/health` | Kiểm tra API đang chạy |
 | GET | `/passengers` | Danh sách hành khách mẫu |
 | POST | `/trips` | Tạo chuyến |
-| GET | `/trips/{id}` | Xem một chuyến |
-| GET | `/users/{userId}/trips` | Xem lịch sử của hành khách |
+| GET | `/trips` | Danh sách chuyến cho điều phối |
+| GET | `/trips/{id}` | Chi tiết một chuyến |
+| GET | `/users/{userId}/trips` | Lịch sử chuyến của hành khách |
+| GET / POST | `/drivers` | Xem / thêm hồ sơ tài xế |
+| GET | `/drivers/{id}` | Chi tiết tài xế |
+| PUT | `/drivers/{id}/vehicle` | Gán hoặc gỡ xe của tài xế |
+| PATCH | `/drivers/{id}/status` | Kích hoạt hoặc cho tài xế nghỉ |
+| GET / POST | `/vehicles` | Xem / thêm xe |
+| GET | `/vehicles/{id}` | Chi tiết xe |
+| POST | `/trips/{id}/assign` | Gán tài xế và xe cho chuyến |
+| PATCH | `/trips/{id}/status` | Bắt đầu, hoàn tất hoặc hủy chuyến |
 
-## Các mốc tiếp theo
+Ví dụ tạo chuyến bằng PowerShell:
 
-- Tuần 2: hồ sơ tài xế, xe và điều phối chuyến.
-- Tuần 3: RabbitMQ và worker ghép tài xế.
-- Tuần 4: SignalR cập nhật trạng thái trực tiếp và đăng nhập quản lý.
-- Tuần 5: dashboard, báo cáo, hoàn thiện tài liệu và triển khai.
+```powershell
+$body = @{ userId = 1; pickup = 'Trường ICTU'; destination = 'Bến xe Thái Nguyên' } | ConvertTo-Json
+Invoke-RestMethod http://localhost:5000/trips -Method Post -ContentType 'application/json' -Body $body
+```
+
+Mốc này vẫn chạy một API và dùng SQLite. Không mở trang điều phối ra Internet hoặc nhập thông tin cá nhân thật.

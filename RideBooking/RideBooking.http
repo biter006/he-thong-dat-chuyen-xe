@@ -17,3 +17,30 @@ GET {{api}}/trips/1
 
 ### Lịch sử chuyến của hành khách 1
 GET {{api}}/users/1/trips
+
+### Danh sách tài xế (có thể xem ai đang rảnh và xe được gán)
+GET {{api}}/drivers
+
+### Danh sách phương tiện
+GET {{api}}/vehicles
+
+### Danh sách chuyến cho điều phối
+GET {{api}}/trips
+
+### Phân công chuyến 1 cho tài xế 1 (tài xế phải rảnh và đã có xe)
+POST {{api}}/trips/1/assign
+Content-Type: application/json
+
+{"driverId":1}
+
+### Bắt đầu chuyến
+PATCH {{api}}/trips/1/status
+Content-Type: application/json
+
+{"status":"InProgress"}
+
+### Hoàn tất chuyến
+PATCH {{api}}/trips/1/status
+Content-Type: application/json
+
+{"status":"Completed"}

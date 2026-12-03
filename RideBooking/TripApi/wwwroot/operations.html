@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RideBooking · Tài xế và điều phối</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="ops-body">
+  <main>
+    <header>
+      <span>ĐỀ TÀI 17 · TUẦN 2</span>
+      <h1>Điều phối chuyến</h1>
+      <p>Quản lý hồ sơ tài xế, xe và phân công chuyến đang chờ.</p>
+      <p><a href="/" style="color:white">← Quay lại trang đặt chuyến</a></p>
+    </header>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <section>
+      <h2>Thêm tài xế</h2>
+      <form id="driver-form" class="form-row">
+        <label>Họ tên<input name="name" maxlength="120" required placeholder="Nguyễn Văn An"></label>
+        <label>Số điện thoại<input name="phone" maxlength="30" placeholder="09xx xxx xxx"></label>
+        <label>Số bằng lái<input name="licenseNumber" maxlength="40" placeholder="B2-001"></label>
+        <label>Ngày hết hạn<input name="licenseExpiry" type="date"></label>
+        <button>Thêm tài xế</button>
+      </form>
+    </section>
+    <section>
+      <h2>Thêm phương tiện</h2>
+      <form id="vehicle-form" class="form-row">
+        <label>Biển số<input name="plate" maxlength="20" required placeholder="20A-12345"></label>
+        <label>Dòng xe<input name="model" maxlength="100" required placeholder="Toyota Vios"></label>
+        <label>Số ghế<input name="seats" type="number" min="1" max="60" value="5" required></label>
+        <button>Thêm xe</button>
+      </form>
+    </section>
+    <section>
+      <div class="heading"><h2>Danh sách tài xế</h2><button class="secondary" id="reload">Tải lại</button></div>
+      <div class="table-wrap"><table><thead><tr><th>Tài xế</th><th>Giấy phép</th><th>Xe được gán</th><th>Tình trạng</th><th>Thao tác</th></tr></thead><tbody id="drivers"></tbody></table></div>
+    </section>
+    <section>
+      <h2>Danh sách xe</h2>
+      <div class="table-wrap"><table><thead><tr><th>Xe</th><th>Số ghế</th><th>Tài xế</th><th>Tình trạng</th></tr></thead><tbody id="vehicles"></tbody></table></div>
+    </section>
+    <section>
+      <div class="heading"><h2>Đơn chuyến</h2><span>Chọn tài xế có xe và đang rảnh để phân công.</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Mã chuyến</th><th>Hành khách / tuyến</th><th>Trạng thái</th><th>Tài xế / xe</th><th>Thao tác</th></tr></thead><tbody id="trips"></tbody></table></div>
+    </section>
+    <footer>Tuần 2 · Hồ sơ tài xế · Phương tiện · Điều phối thủ công</footer>
+  </main>
+  <script src="/operations.js"></script>
+</body>
+</html>
