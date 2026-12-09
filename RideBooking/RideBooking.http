@@ -1,4 +1,4 @@
-@api = http://localhost:5000
+@api = http://localhost:5050
 
 ### API còn hoạt động không?
 GET {{api}}/health
@@ -11,6 +11,9 @@ POST {{api}}/trips
 Content-Type: application/json
 
 {"userId":1,"pickup":"Trường ICTU","destination":"Bến xe Thái Nguyên"}
+
+### Kiểm tra lại sau khi Matching Worker xử lý
+GET {{api}}/trips
 
 ### Xem chuyến (thay 1 bằng ID vừa tạo)
 GET {{api}}/trips/1

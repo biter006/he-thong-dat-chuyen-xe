@@ -1,50 +1,48 @@
-# Đề tài 17 · RideBooking · Tuần 2
+# Đề tài 17 · RideBooking · Tuần 3
 
-Mốc Tuần 2 nối tiếp phần đặt chuyến và lưu SQLite của Tuần 1. Thêm danh sách tài xế, phương tiện, gán xe cho tài xế và điều phối thủ công chuyến đang chờ.
+Tuần 3 nối tiếp Tuần 2: mỗi chuyến mới được đưa vào RabbitMQ, một Matching Worker riêng nhận yêu cầu và tự ghép tài xế đang rảnh cùng xe.
 
-## Chạy ứng dụng
+## Chạy bằng Docker Compose
 
-Cần cài .NET SDK 10. Mở PowerShell ở thư mục `RideBooking` rồi chạy:
-
-```powershell
-dotnet run --project TripApi -- --urls http://localhost:5000
-```
-
-Mở trang đặt chuyến tại <http://localhost:5000> và trang điều phối tại <http://localhost:5000/operations.html>. Dữ liệu được lưu trong `RideBooking/data/rides-week1.db`. Cơ sở dữ liệu tự tạo dữ liệu mẫu cho hai hành khách, hai tài xế và ba xe khi chạy lần đầu.
-
-## Luồng điều phối
-
-1. Hành khách đặt chuyến; chuyến mới có trạng thái `Requested`.
-2. Điều phối viên thêm tài xế và xe nếu cần, rồi gán một xe cho mỗi tài xế.
-3. Với chuyến đang chờ, chọn tài xế đang rảnh và nhấn **Phân công**. Một tài xế không thể nhận hai chuyến cùng lúc và cần có xe.
-4. Điều phối viên chuyển chuyến sang `InProgress`, sau đó `Completed`; tài xế tự trở lại trạng thái rảnh. Chuyến cũng có thể bị hủy.
-
-Thông tin tài xế trong mốc này gồm tên, điện thoại, số bằng lái và ngày hết hạn. Hồ sơ có thể tạm nghỉ/kích hoạt. Xe có biển số, dòng xe và số ghế. Đây là trang học tập chạy cục bộ; đăng nhập, phân quyền, RabbitMQ và SignalR được bổ sung ở các mốc sau.
-
-## API
-
-| Phương thức | Đường dẫn | Công dụng |
-|---|---|---|
-| GET | `/health` | Kiểm tra API đang chạy |
-| GET | `/passengers` | Danh sách hành khách mẫu |
-| POST | `/trips` | Tạo chuyến |
-| GET | `/trips` | Danh sách chuyến cho điều phối |
-| GET | `/trips/{id}` | Chi tiết một chuyến |
-| GET | `/users/{userId}/trips` | Lịch sử chuyến của hành khách |
-| GET / POST | `/drivers` | Xem / thêm hồ sơ tài xế |
-| GET | `/drivers/{id}` | Chi tiết tài xế |
-| PUT | `/drivers/{id}/vehicle` | Gán hoặc gỡ xe của tài xế |
-| PATCH | `/drivers/{id}/status` | Kích hoạt hoặc cho tài xế nghỉ |
-| GET / POST | `/vehicles` | Xem / thêm xe |
-| GET | `/vehicles/{id}` | Chi tiết xe |
-| POST | `/trips/{id}/assign` | Gán tài xế và xe cho chuyến |
-| PATCH | `/trips/{id}/status` | Bắt đầu, hoàn tất hoặc hủy chuyến |
-
-Ví dụ tạo chuyến bằng PowerShell:
+Cần có Docker Desktop và đợi Docker Engine chạy xong. Mở PowerShell tại thư mục `RideBooking`:
 
 ```powershell
-$body = @{ userId = 1; pickup = 'Trường ICTU'; destination = 'Bến xe Thái Nguyên' } | ConvertTo-Json
-Invoke-RestMethod http://localhost:5000/trips -Method Post -ContentType 'application/json' -Body $body
+Copy-Item .env.example .env
+docker compose up --build -d
+docker compose ps
 ```
 
-Mốc này vẫn chạy một API và dùng SQLite. Không mở trang điều phối ra Internet hoặc nhập thông tin cá nhân thật.
+Mở các trang:
+
+- Đặt chuyến: <http://localhost:5050>
+- Điều phối và xem tài xế: <http://localhost:5050/operations.html>
+- RabbitMQ Management: <http://localhost:15672> (tài khoản cục bộ mặc định `rides` / `rides-demo`)
+
+Khi dùng xong, chạy `docker compose down`. Dữ liệu SQLite và hàng đợi RabbitMQ vẫn được giữ trong volume. Không dùng `docker compose down -v` nếu muốn giữ dữ liệu.
+
+## Luồng hoạt động
+
+1. Trình duyệt gửi yêu cầu đặt chuyến tới Trip API.
+2. API ghi chuyến và tin nhắn `trip.match` vào SQLite trong cùng giao dịch. Nếu RabbitMQ tạm ngắt, tin nhắn còn ở outbox để gửi lại sau.
+3. Outbox Publisher trong Trip API gửi tin nhắn bền vững tới exchange `rides`; API chỉ đánh dấu đã gửi sau khi RabbitMQ xác nhận.
+4. Matching Worker nhận tin từ hàng đợi `ride.match`, tìm tài xế đang hoạt động, đã được gán xe và không có chuyến đang chạy.
+5. Worker lưu tài xế, xe và trạng thái `Matched` vào SQLite. Mở trang điều phối và nhấn **Tải lại** để xem kết quả.
+
+Nếu chưa có tài xế phù hợp, chuyến giữ trạng thái `Requested`. Khi điều phối viên gán xe, kích hoạt tài xế hoặc một chuyến hoàn tất/bị hủy, các chuyến đang chờ được đưa vào hàng đợi thử lại. Điều phối viên cũng có thể gán thủ công trong trang điều phối. Tin nhắn trùng không tạo phân công trùng vì Worker chỉ xử lý chuyến còn ở trạng thái `Requested`.
+
+## Xem log
+
+```powershell
+docker compose logs -f api matching-worker rabbitmq
+```
+
+Tạo một chuyến mới rồi xem log `matching-worker`: khi tìm được tài xế, log sẽ nêu mã chuyến, tên tài xế và biển số xe. Nhấn `Ctrl+C` chỉ dừng xem log.
+
+## Cấu trúc dịch vụ
+
+- `TripApi`: trang web, REST API, SQLite và Outbox Publisher.
+- `MatchingWorker`: tiến trình nền nhận yêu cầu và ghép tài xế.
+- `rabbitmq`: exchange, hàng đợi bền vững và trang quản lý hàng đợi.
+- `Shared`: kết nối SQLite, quy tắc phân công và mã giao tiếp với RabbitMQ.
+
+SQLite được chia sẻ giữa API và Worker trong volume Docker cục bộ cho bài học. Không đặt volume này trên thư mục mạng hoặc mở cổng ứng dụng ra Internet. SignalR và cập nhật trực tiếp được thêm ở Tuần 4; hiện tại hãy tải lại trang điều phối để xem trạng thái mới.

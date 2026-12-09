@@ -12,6 +12,8 @@ public sealed record Driver(long Id, string Name, string? Phone, string? License
 public sealed record Vehicle(long Id, string Plate, string Model, int Seats,
     string Status, bool Available, long? DriverId, string? DriverName);
 public sealed record OperationResult<T>(T? Value, string? Error);
+public sealed record MatchAttempt(bool TripWasWaiting, Trip? AssignedTrip);
+public sealed record OutboxMessage(long Id, string RoutingKey, string Payload);
 
 public static class Store
 {
@@ -48,6 +50,21 @@ public static class Store
         command.ExecuteNonQuery();
     }
 
+    private static void EnqueueWaitingTrips(SqliteConnection connection)
+    {
+        using var command = Command(connection, "SELECT id FROM trips WHERE status = 'Requested' ORDER BY id");
+        using var reader = command.ExecuteReader();
+        var tripIds = new List<long>();
+        while (reader.Read()) tripIds.Add(reader.GetInt64(0));
+        reader.Close();
+
+        foreach (var tripId in tripIds)
+        {
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { tripId });
+            Execute(connection, "INSERT INTO outbox(routing_key, payload) VALUES ('trip.match', $payload)", ("$payload", payload));
+        }
+    }
+
     private static bool HasColumn(SqliteConnection connection, string table, string column)
     {
         using var command = connection.CreateCommand();
@@ -63,8 +80,11 @@ public static class Store
         var path = Path.GetFullPath(DatabasePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var connection = Open();
+        Execute(connection, "BEGIN IMMEDIATE");
 
-        Execute(connection, """
+        try
+        {
+            Execute(connection, """
             CREATE TABLE IF NOT EXISTS passengers (
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL
@@ -93,16 +113,23 @@ public static class Store
                 status TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                routing_key TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                sent INTEGER NOT NULL DEFAULT 0
+            );
             INSERT OR IGNORE INTO passengers(id, name) VALUES (1, 'Nguyễn An'), (2, 'Trần Bình');
             """);
 
-        if (!HasColumn(connection, "trips", "driver_id"))
-            Execute(connection, "ALTER TABLE trips ADD COLUMN driver_id INTEGER REFERENCES drivers(id)");
-        if (!HasColumn(connection, "trips", "vehicle_id"))
-            Execute(connection, "ALTER TABLE trips ADD COLUMN vehicle_id INTEGER REFERENCES vehicles(id)");
+            if (!HasColumn(connection, "trips", "driver_id"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN driver_id INTEGER REFERENCES drivers(id)");
+            if (!HasColumn(connection, "trips", "vehicle_id"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN vehicle_id INTEGER REFERENCES vehicles(id)");
 
-        Execute(connection, """
+            Execute(connection, """
             CREATE INDEX IF NOT EXISTS ix_trips_status_driver ON trips(status, driver_id);
+            CREATE INDEX IF NOT EXISTS ix_outbox_pending ON outbox(sent, id);
             INSERT OR IGNORE INTO vehicles(id, plate, model, seats, status)
                 VALUES (1, '20A-12345', 'Toyota Vios', 5, 'Assigned'),
                        (2, '20B-67890', 'Mitsubishi Xpander', 7, 'Assigned'),
@@ -111,6 +138,13 @@ public static class Store
                 VALUES (1, 'Nguyễn Văn Nam', '0901000001', 'B2-001', '2028-12-31', 'Active', 1),
                        (2, 'Lê Thị Hoa', '0901000002', 'B2-002', '2028-10-31', 'Active', 2);
             """);
+            Execute(connection, "COMMIT");
+        }
+        catch
+        {
+            Execute(connection, "ROLLBACK");
+            throw;
+        }
     }
 
     public static List<Passenger> Passengers()
@@ -191,14 +225,93 @@ public static class Store
     public static Trip Create(long userId, string pickup, string destination)
     {
         using var connection = Open();
-        using var command = Command(connection, """
-            INSERT INTO trips(user_id, pickup, destination, status, created_at)
-            VALUES ($userId, $pickup, $destination, 'Requested', $createdAt);
-            SELECT last_insert_rowid();
-            """, ("$userId", userId), ("$pickup", pickup), ("$destination", destination),
-            ("$createdAt", DateTimeOffset.UtcNow.ToString("O")));
-        var id = Convert.ToInt64(command.ExecuteScalar());
-        return ReadTrip(connection, id)!;
+        Execute(connection, "BEGIN IMMEDIATE");
+        try
+        {
+            using var command = Command(connection, """
+                INSERT INTO trips(user_id, pickup, destination, status, created_at)
+                VALUES ($userId, $pickup, $destination, 'Requested', $createdAt);
+                SELECT last_insert_rowid();
+                """, ("$userId", userId), ("$pickup", pickup), ("$destination", destination),
+                ("$createdAt", DateTimeOffset.UtcNow.ToString("O")));
+            var id = Convert.ToInt64(command.ExecuteScalar());
+            var trip = ReadTrip(connection, id)!;
+            var payload = System.Text.Json.JsonSerializer.Serialize(new { tripId = id });
+            Execute(connection, "INSERT INTO outbox(routing_key, payload) VALUES ('trip.match', $payload)", ("$payload", payload));
+            Execute(connection, "COMMIT");
+            return trip;
+        }
+        catch
+        {
+            Execute(connection, "ROLLBACK");
+            throw;
+        }
+    }
+
+    public static MatchAttempt TryMatch(long tripId)
+    {
+        using var connection = Open();
+        Execute(connection, "BEGIN IMMEDIATE");
+        try
+        {
+            var trip = ReadTrip(connection, tripId);
+            if (trip is null || trip.Status != "Requested")
+            {
+                Execute(connection, "COMMIT");
+                return new(false, null);
+            }
+
+            using var command = Command(connection, """
+                SELECT d.id, d.vehicle_id
+                FROM drivers d
+                JOIN vehicles v ON v.id = d.vehicle_id
+                WHERE d.status = 'Active'
+                  AND v.status = 'Assigned'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM trips active
+                      WHERE active.driver_id = d.id AND active.status IN ('Matched', 'InProgress')
+                  )
+                ORDER BY d.id
+                LIMIT 1
+                """);
+            using var reader = command.ExecuteReader();
+            if (!reader.Read())
+            {
+                reader.Close();
+                Execute(connection, "COMMIT");
+                return new(true, null);
+            }
+
+            var driverId = reader.GetInt64(0);
+            var vehicleId = reader.GetInt64(1);
+            reader.Close();
+            Execute(connection, "UPDATE trips SET status = 'Matched', driver_id = $driverId, vehicle_id = $vehicleId WHERE id = $tripId",
+                ("$driverId", driverId), ("$vehicleId", vehicleId), ("$tripId", tripId));
+            var assignedTrip = ReadTrip(connection, tripId)!;
+            Execute(connection, "COMMIT");
+            return new(true, assignedTrip);
+        }
+        catch
+        {
+            Execute(connection, "ROLLBACK");
+            throw;
+        }
+    }
+
+    public static List<OutboxMessage> PendingMessages()
+    {
+        using var connection = Open();
+        using var command = Command(connection, "SELECT id, routing_key, payload FROM outbox WHERE sent = 0 ORDER BY id LIMIT 100");
+        using var reader = command.ExecuteReader();
+        var messages = new List<OutboxMessage>();
+        while (reader.Read()) messages.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2)));
+        return messages;
+    }
+
+    public static void MarkMessageSent(long id)
+    {
+        using var connection = Open();
+        Execute(connection, "UPDATE outbox SET sent = 1 WHERE id = $id", ("$id", id));
     }
 
     public static List<Driver> Drivers()
@@ -309,6 +422,7 @@ public static class Store
             Execute(connection, "UPDATE drivers SET vehicle_id = $vehicleId WHERE id = $driverId", ("$vehicleId", vehicleId), ("$driverId", driverId));
             Execute(connection, "UPDATE vehicles SET status = CASE WHEN id = $vehicleId THEN 'Assigned' ELSE 'Available' END WHERE id = $vehicleId OR id = $previousVehicleId",
                 ("$vehicleId", vehicleId), ("$previousVehicleId", previousVehicleId));
+            EnqueueWaitingTrips(connection);
             Execute(connection, "COMMIT");
             return new(GetDriver(driverId), null);
         }
@@ -333,6 +447,7 @@ public static class Store
             if (Convert.ToInt64(busy.ExecuteScalar()) == 1)
             { Execute(connection, "COMMIT"); return new(null, "Tài xế đang có chuyến, hãy hoàn tất hoặc hủy chuyến trước."); }
             Execute(connection, "UPDATE drivers SET status = $status WHERE id = $id", ("$status", status), ("$id", driverId));
+            if (status == "Active") EnqueueWaitingTrips(connection);
             Execute(connection, "COMMIT");
             return new(GetDriver(driverId), null);
         }
@@ -395,6 +510,7 @@ public static class Store
                 or ("InProgress", "Completed") or ("InProgress", "Cancelled");
             if (!allowed) { Execute(connection, "COMMIT"); return new(null, "Không thể chuyển trạng thái chuyến như vậy."); }
             Execute(connection, "UPDATE trips SET status = $status WHERE id = $id", ("$status", status), ("$id", tripId));
+            if (status is "Completed" or "Cancelled") EnqueueWaitingTrips(connection);
             var updated = ReadTrip(connection, tripId)!;
             Execute(connection, "COMMIT");
             return new(updated, null);

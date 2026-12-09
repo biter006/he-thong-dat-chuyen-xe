@@ -1,0 +1,53 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rides}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rides-demo}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  api:
+    build:
+      context: .
+      args:
+        PROJECT: TripApi
+    environment: &ridebooking-environment
+      ASPNETCORE_URLS: http://+:8080
+      DB_PATH: /data/rides.db
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:-rides}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rides-demo}
+    ports:
+      - "127.0.0.1:5050:8080"
+    volumes:
+      - ridedata:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  matching-worker:
+    build:
+      context: .
+      args:
+        PROJECT: MatchingWorker
+    environment: *ridebooking-environment
+    volumes:
+      - ridedata:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ridedata:
+  rabbitdata:

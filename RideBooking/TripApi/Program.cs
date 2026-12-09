@@ -1,6 +1,7 @@
 using Shared;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddHostedService<OutboxPublisher>();
 var app = builder.Build();
 
 Store.Init();
