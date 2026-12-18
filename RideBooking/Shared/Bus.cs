@@ -10,6 +10,7 @@ public static class Bus
 {
     public const string Exchange = "rides";
     public const string MatchQueue = "ride.match";
+    public const string NotificationQueue = "ride.notifications";
 
     public static IConnection Connect()
     {
@@ -31,6 +32,8 @@ public static class Bus
         channel.ExchangeDeclare(Exchange, ExchangeType.Direct, durable: true);
         channel.QueueDeclare(MatchQueue, durable: true, exclusive: false, autoDelete: false);
         channel.QueueBind(MatchQueue, Exchange, "trip.match");
+        channel.QueueDeclare(NotificationQueue, durable: true, exclusive: false, autoDelete: false);
+        channel.QueueBind(NotificationQueue, Exchange, "trip.status");
     }
 
     public static void Listen(IModel channel, Func<string, Task> handler, ILogger logger)

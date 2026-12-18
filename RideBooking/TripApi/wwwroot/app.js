@@ -1,9 +1,12 @@
 const byId = id => document.getElementById(id);
+let connection;
+let reconnectTimeout;
 
 async function api(url, options) {
   const response = await fetch(url, options);
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || 'Không gọi được máy chủ.');
+  const raw = await response.text();
+  const body = raw ? JSON.parse(raw) : null;
+  if (!response.ok) throw new Error(body?.error || 'Không gọi được máy chủ.');
   return body;
 }
 
@@ -41,10 +44,59 @@ async function loadTrips() {
       textElement('strong', `#${trip.id} · ${trip.pickup} → ${trip.destination}`),
       textElement('p', `Hành khách: ${trip.passengerName}`),
       textElement('p', `Trạng thái: ${trip.status}`),
+      textElement('p', `Tài xế: ${trip.driverName || 'Đang tìm tài xế'}${trip.vehiclePlate ? ` · Xe ${trip.vehiclePlate}` : ''}`),
       textElement('p', `Tạo lúc: ${new Date(trip.createdAt).toLocaleString('vi-VN')}`)
     );
     list.append(item);
   }
+}
+
+async function joinSelectedPassenger() {
+  if (connection?.state === signalR.HubConnectionState.Connected) {
+    await connection.invoke('JoinUser', Number(byId('passenger').value));
+  }
+}
+
+async function startConnection() {
+  if (!connection) return;
+  try {
+    await connection.start();
+    await joinSelectedPassenger();
+    byId('connection').textContent = 'Đã kết nối cập nhật trực tiếp.';
+  } catch {
+    byId('connection').textContent = 'Chưa kết nối được. Đang thử lại...';
+    reconnectTimeout = window.setTimeout(startConnection, 5000);
+  }
+}
+
+async function connectNotifications() {
+  if (!window.signalR) {
+    byId('connection').textContent = 'Không tải được thư viện SignalR. Kiểm tra Internet rồi tải lại trang.';
+    return;
+  }
+
+  connection = new signalR.HubConnectionBuilder()
+    .withUrl('http://localhost:5051/hubs/trips')
+    .withAutomaticReconnect()
+    .build();
+  connection.on('TripChanged', event => {
+    if (event.userId !== Number(byId('passenger').value)) return;
+    byId('events').textContent = `Chuyến #${event.tripId}: ${event.status}${event.driverName ? ` · Tài xế ${event.driverName}` : ''}${event.vehiclePlate ? ` · Xe ${event.vehiclePlate}` : ''}`;
+    loadTrips();
+  });
+  connection.onreconnecting(() => {
+    byId('connection').textContent = 'Mất kết nối, đang thử lại...';
+  });
+  connection.onreconnected(async () => {
+    await joinSelectedPassenger();
+    byId('connection').textContent = 'Đã kết nối cập nhật trực tiếp.';
+    await loadTrips();
+  });
+  connection.onclose(() => {
+    byId('connection').textContent = 'Đang kết nối lại...';
+    reconnectTimeout = window.setTimeout(startConnection, 5000);
+  });
+  await startConnection();
 }
 
 byId('create').addEventListener('click', async () => {
@@ -62,20 +114,26 @@ byId('create').addEventListener('click', async () => {
     });
     byId('pickup').value = '';
     byId('destination').value = '';
-    message.textContent = 'Đã tạo chuyến. Chuyến được lưu vào SQLite.';
+    message.textContent = 'Đã tạo chuyến. Hệ thống đang tìm tài xế...';
     await loadTrips();
   } catch (error) {
     message.textContent = error.message;
   }
 });
 
-byId('passenger').addEventListener('change', loadTrips);
+byId('passenger').addEventListener('change', async () => {
+  try {
+    await joinSelectedPassenger();
+    await loadTrips();
+  } catch (error) { byId('message').textContent = error.message; }
+});
 byId('refresh').addEventListener('click', loadTrips);
 
 (async () => {
   try {
     await loadPassengers();
     await loadTrips();
+    connectNotifications();
   } catch (error) {
     byId('message').textContent = error.message;
   }

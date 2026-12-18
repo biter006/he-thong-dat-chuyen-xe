@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RideBooking · Tuần 3</title>
+  <title>RideBooking · Tuần 4</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main>
     <header>
-      <span>ĐỀ TÀI 17 · TUẦN 3</span>
+      <span>ĐỀ TÀI 17 · TUẦN 4</span>
       <h1>Đặt chuyến xe</h1>
-      <p>Đặt chuyến mới; hệ thống sẽ gửi yêu cầu qua RabbitMQ để Worker tìm tài xế và xe.</p>
+      <p>Đặt chuyến mới; hệ thống tìm tài xế và cập nhật trạng thái trực tiếp.</p>
       <p><a href="/operations.html" style="color:white">Mở trang điều phối chuyến →</a></p>
     </header>
     <section>
@@ -29,14 +29,20 @@
       <p id="message" role="status"></p>
     </section>
     <section>
+      <h2>Thông báo trực tiếp</h2>
+      <p id="connection">Đang kết nối dịch vụ thông báo...</p>
+      <div id="events" aria-live="polite">Khi trạng thái chuyến đổi, thông báo sẽ hiện tại đây.</div>
+    </section>
+    <section>
       <div class="heading">
         <h2>Lịch sử chuyến</h2>
         <button class="secondary" id="refresh">Tải lại</button>
       </div>
       <div id="trips" aria-live="polite">Đang tải...</div>
     </section>
-    <footer>Phiên bản Tuần 1 · ASP.NET Core · SQLite</footer>
+    <footer>Tuần 4 · ASP.NET Core · SQLite · RabbitMQ · SignalR</footer>
   </main>
+  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@10.0.0/dist/browser/signalr.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

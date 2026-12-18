@@ -1,9 +1,18 @@
 const byId = id => document.getElementById(id);
+let connection;
+let reconnectSignalR = false;
 
 async function api(url, options) {
   const response = await fetch(url, options);
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || 'Yêu cầu không thực hiện được.');
+  const raw = await response.text();
+  const body = raw ? JSON.parse(raw) : null;
+  if (!response.ok) {
+    const error = new Error(body?.error || (response.status === 401
+      ? 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.'
+      : 'Yêu cầu không thực hiện được.'));
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 
@@ -34,6 +43,112 @@ function showMessage(message) {
   byId('notice').className = 'success';
 }
 
+function showAuthMessage(message, isError = true) {
+  const notice = byId('auth-notice');
+  notice.textContent = message;
+  notice.className = isError ? 'error' : 'success';
+}
+
+function showLogin(message = '') {
+  reconnectSignalR = false;
+  if (connection) connection.stop();
+  byId('login-panel').hidden = false;
+  byId('ops-content').hidden = true;
+  byId('account-bar').hidden = true;
+  if (message) showAuthMessage(message);
+}
+
+async function enterOperations(account) {
+  byId('login-panel').hidden = true;
+  byId('ops-content').hidden = false;
+  byId('account-bar').hidden = false;
+  byId('account-name').textContent = `${account.name} · ${account.role}`;
+  showMessage('Đã đăng nhập. Bảng điều phối cập nhật khi trạng thái chuyến thay đổi.');
+  await refresh();
+  connectSignalR();
+}
+
+function setAuthMode(mode) {
+  const registering = mode === 'register';
+  byId('login-form').hidden = registering;
+  byId('register-form').hidden = !registering;
+  byId('auth-title').textContent = registering ? 'Tạo tài khoản điều phối' : 'Đăng nhập điều phối';
+  showAuthMessage('');
+}
+
+async function submitAuth(form, endpoint) {
+  const values = Object.fromEntries(new FormData(form));
+  try {
+    const account = await api(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(values)
+    });
+    form.reset();
+    await enterOperations(account);
+  } catch (error) {
+    showAuthMessage(error.message);
+  }
+}
+
+async function restoreSession() {
+  try {
+    const account = await api('/auth/me');
+    await enterOperations(account);
+  } catch {
+    showLogin();
+  }
+}
+
+async function joinPassengerGroups() {
+  const passengers = await api('/passengers');
+  for (const passenger of passengers) await connection.invoke('JoinUser', passenger.id);
+}
+
+async function startSignalR() {
+  if (!reconnectSignalR || !connection) return;
+  try {
+    await connection.start();
+    await joinPassengerGroups();
+    byId('signalr-status').textContent = 'Đã kết nối cập nhật trực tiếp';
+  } catch {
+    byId('signalr-status').textContent = 'Đang thử kết nối lại...';
+    window.setTimeout(startSignalR, 5000);
+  }
+}
+
+function connectSignalR() {
+  if (!window.signalR) {
+    byId('signalr-status').textContent = 'Không tải được SignalR. Kiểm tra Internet.';
+    return;
+  }
+
+  reconnectSignalR = true;
+  connection = new signalR.HubConnectionBuilder()
+    .withUrl('http://localhost:5051/hubs/trips')
+    .withAutomaticReconnect()
+    .build();
+  connection.on('TripChanged', event => {
+    showMessage(`Chuyến #${event.tripId}: ${event.status}${event.driverName ? ` · ${event.driverName}` : ''}`);
+    refresh();
+  });
+  connection.onreconnecting(() => {
+    byId('signalr-status').textContent = 'Mất kết nối, đang thử lại...';
+  });
+  connection.onreconnected(async () => {
+    await joinPassengerGroups();
+    byId('signalr-status').textContent = 'Đã kết nối cập nhật trực tiếp';
+    await refresh();
+  });
+  connection.onclose(() => {
+    if (reconnectSignalR) {
+      byId('signalr-status').textContent = 'Đang kết nối lại...';
+      window.setTimeout(startSignalR, 5000);
+    }
+  });
+  startSignalR();
+}
+
 async function refresh() {
   try {
     const [drivers, vehicles, trips] = await Promise.all([
@@ -43,7 +158,8 @@ async function refresh() {
     renderVehicles(vehicles);
     renderTrips(trips, drivers);
   } catch (error) {
-    showError(error.message);
+    if (error.status === 401) showLogin(error.message);
+    else showError(error.message);
   }
 }
 
@@ -85,7 +201,7 @@ function renderDrivers(drivers, vehicles) {
         });
         showMessage(`Đã cập nhật xe cho ${driver.name}.`);
         await refresh();
-      } catch (error) { showError(error.message); }
+      } catch (error) { handleOperationError(error); }
     }, 'small-button'));
 
     cell(row, driver.available ? 'Đang rảnh' : driver.status === 'Inactive' ? 'Tạm nghỉ' : driver.vehicleId ? 'Đang bận' : 'Chưa có xe');
@@ -98,7 +214,7 @@ function renderDrivers(drivers, vehicles) {
           body: JSON.stringify({ status: driver.status === 'Active' ? 'Inactive' : 'Active' })
         });
         await refresh();
-      } catch (error) { showError(error.message); }
+      } catch (error) { handleOperationError(error); }
     }, 'small-button'));
     cell(row, actions);
     body.append(row);
@@ -155,7 +271,7 @@ function renderTrips(trips, drivers) {
             });
             showMessage(`Đã phân công tài xế cho chuyến #${trip.id}.`);
             await refresh();
-          } catch (error) { showError(error.message); }
+          } catch (error) { handleOperationError(error); }
         }));
       } else {
         actions.textContent = 'Chưa có tài xế rảnh đã được gán xe.';
@@ -172,6 +288,11 @@ function renderTrips(trips, drivers) {
   }
 }
 
+function handleOperationError(error) {
+  if (error.status === 401) showLogin(error.message);
+  else showError(error.message);
+}
+
 async function changeTripStatus(id, status) {
   try {
     await api(`/trips/${id}/status`, {
@@ -180,7 +301,7 @@ async function changeTripStatus(id, status) {
     });
     showMessage(`Đã cập nhật chuyến #${id}.`);
     await refresh();
-  } catch (error) { showError(error.message); }
+  } catch (error) { handleOperationError(error); }
 }
 
 byId('driver-form').addEventListener('submit', async event => {
@@ -194,7 +315,7 @@ byId('driver-form').addEventListener('submit', async event => {
     event.currentTarget.reset();
     showMessage('Đã thêm hồ sơ tài xế. Chọn xe cho tài xế trong bảng bên dưới.');
     await refresh();
-  } catch (error) { showError(error.message); }
+  } catch (error) { handleOperationError(error); }
 });
 
 byId('vehicle-form').addEventListener('submit', async event => {
@@ -208,8 +329,24 @@ byId('vehicle-form').addEventListener('submit', async event => {
     event.currentTarget.reset();
     showMessage('Đã thêm phương tiện. Có thể gán xe cho tài xế ở bảng phía trên.');
     await refresh();
-  } catch (error) { showError(error.message); }
+  } catch (error) { handleOperationError(error); }
 });
 
+byId('show-login').addEventListener('click', () => setAuthMode('login'));
+byId('show-register').addEventListener('click', () => setAuthMode('register'));
+byId('login-form').addEventListener('submit', event => {
+  event.preventDefault();
+  submitAuth(event.currentTarget, '/auth/login');
+});
+byId('register-form').addEventListener('submit', event => {
+  event.preventDefault();
+  submitAuth(event.currentTarget, '/auth/register');
+});
+byId('logout').addEventListener('click', async () => {
+  try {
+    await api('/auth/logout', { method: 'POST' });
+    showLogin('Đã đăng xuất.');
+  } catch (error) { showError(error.message); }
+});
 byId('reload').addEventListener('click', refresh);
-refresh();
+restoreSession();

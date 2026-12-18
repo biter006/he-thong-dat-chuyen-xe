@@ -1,3 +1,9 @@
+x-ridebooking-environment: &ridebooking-environment
+  DB_PATH: /data/rides.db
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:-rides}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rides-demo}
+
 services:
   rabbitmq:
     image: rabbitmq:4-management
@@ -20,12 +26,11 @@ services:
       context: .
       args:
         PROJECT: TripApi
-    environment: &ridebooking-environment
+    environment:
+      <<: *ridebooking-environment
       ASPNETCORE_URLS: http://+:8080
-      DB_PATH: /data/rides.db
-      RABBITMQ_HOST: rabbitmq
-      RABBITMQ_USER: ${RABBITMQ_USER:-rides}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rides-demo}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       - "127.0.0.1:5050:8080"
     volumes:
@@ -43,6 +48,22 @@ services:
     environment: *ridebooking-environment
     volumes:
       - ridedata:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  notifications:
+    build:
+      context: .
+      args:
+        PROJECT: NotificationService
+    environment:
+      <<: *ridebooking-environment
+      ASPNETCORE_URLS: http://+:8080
+      SIGNALR_ALLOWED_ORIGIN: http://localhost:5050
+    ports:
+      - "127.0.0.1:5051:8080"
     depends_on:
       rabbitmq:
         condition: service_healthy

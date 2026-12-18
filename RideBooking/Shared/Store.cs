@@ -14,6 +14,9 @@ public sealed record Vehicle(long Id, string Plate, string Model, int Seats,
 public sealed record OperationResult<T>(T? Value, string? Error);
 public sealed record MatchAttempt(bool TripWasWaiting, Trip? AssignedTrip);
 public sealed record OutboxMessage(long Id, string RoutingKey, string Payload);
+public sealed record LocalAccount(long Id, string Name, string Email, string PasswordHash, string Role, string Status);
+public sealed record TripChangedMessage(long TripId, long UserId, string Status, long? DriverId,
+    string? DriverName, string? VehiclePlate);
 
 public static class Store
 {
@@ -118,6 +121,15 @@ public static class Store
                 routing_key TEXT NOT NULL,
                 payload TEXT NOT NULL,
                 sent INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
             );
             INSERT OR IGNORE INTO passengers(id, name) VALUES (1, 'Nguyễn An'), (2, 'Trần Bình');
             """);
@@ -288,6 +300,7 @@ public static class Store
             Execute(connection, "UPDATE trips SET status = 'Matched', driver_id = $driverId, vehicle_id = $vehicleId WHERE id = $tripId",
                 ("$driverId", driverId), ("$vehicleId", vehicleId), ("$tripId", tripId));
             var assignedTrip = ReadTrip(connection, tripId)!;
+            EnqueueTripChanged(connection, assignedTrip);
             Execute(connection, "COMMIT");
             return new(true, assignedTrip);
         }
@@ -312,6 +325,63 @@ public static class Store
     {
         using var connection = Open();
         Execute(connection, "UPDATE outbox SET sent = 1 WHERE id = $id", ("$id", id));
+    }
+
+    public static LocalAccount? FindAccountByEmail(string email)
+    {
+        using var connection = Open();
+        using var command = Command(connection,
+            "SELECT id, name, email, password_hash, role, status FROM accounts WHERE email = $email COLLATE NOCASE",
+            ("$email", email.Trim()));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadAccount(reader) : null;
+    }
+
+    public static LocalAccount? CreateAccount(string name, string email, string passwordHash, string role)
+    {
+        using var connection = Open();
+        try
+        {
+            using var command = Command(connection, """
+                INSERT INTO accounts(name, email, password_hash, role, status, created_at)
+                VALUES ($name, $email, $passwordHash, $role, 'Active', $createdAt);
+                SELECT last_insert_rowid();
+                """, ("$name", name.Trim()), ("$email", email.Trim()), ("$passwordHash", passwordHash),
+                ("$role", role), ("$createdAt", DateTimeOffset.UtcNow.ToString("O")));
+            var id = Convert.ToInt64(command.ExecuteScalar());
+            return FindAccountById(id);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
+        {
+            return null;
+        }
+    }
+
+    public static LocalAccount? FindAccountById(long id)
+    {
+        using var connection = Open();
+        using var command = Command(connection,
+            "SELECT id, name, email, password_hash, role, status FROM accounts WHERE id = $id", ("$id", id));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadAccount(reader) : null;
+    }
+
+    private static LocalAccount ReadAccount(SqliteDataReader reader) => new(
+        reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+        reader.GetString(4), reader.GetString(5));
+
+    public static LocalAccount? EnsureAdmin(string email, string passwordHash)
+    {
+        var existing = FindAccountByEmail(email);
+        return existing ?? CreateAccount("Quản trị viên", email, passwordHash, "Admin");
+    }
+
+    private static void EnqueueTripChanged(SqliteConnection connection, Trip trip)
+    {
+        var message = new TripChangedMessage(trip.Id, trip.UserId, trip.Status,
+            trip.DriverId, trip.DriverName, trip.VehiclePlate);
+        var payload = System.Text.Json.JsonSerializer.Serialize(message);
+        Execute(connection, "INSERT INTO outbox(routing_key, payload) VALUES ('trip.status', $payload)", ("$payload", payload));
     }
 
     public static List<Driver> Drivers()
@@ -487,6 +557,7 @@ public static class Store
             Execute(connection, "UPDATE trips SET status = 'Matched', driver_id = $driverId, vehicle_id = $vehicleId WHERE id = $tripId",
                 ("$driverId", driverId), ("$vehicleId", vehicleId.Value), ("$tripId", tripId));
             var assignedTrip = ReadTrip(connection, tripId)!;
+            EnqueueTripChanged(connection, assignedTrip);
             Execute(connection, "COMMIT");
             return new(assignedTrip, null);
         }
@@ -512,6 +583,7 @@ public static class Store
             Execute(connection, "UPDATE trips SET status = $status WHERE id = $id", ("$status", status), ("$id", tripId));
             if (status is "Completed" or "Cancelled") EnqueueWaitingTrips(connection);
             var updated = ReadTrip(connection, tripId)!;
+            EnqueueTripChanged(connection, updated);
             Execute(connection, "COMMIT");
             return new(updated, null);
         }

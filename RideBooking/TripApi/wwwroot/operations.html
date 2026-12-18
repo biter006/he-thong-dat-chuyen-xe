@@ -3,17 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RideBooking · Tài xế và điều phối</title>
+  <title>RideBooking · Đăng nhập và điều phối</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body class="ops-body">
   <main>
     <header>
-      <span>ĐỀ TÀI 17 · TUẦN 3</span>
+      <span>ĐỀ TÀI 17 · TUẦN 4</span>
       <h1>Điều phối chuyến</h1>
-      <p>Quản lý tài xế, xe và theo dõi chuyến được ghép tự động qua RabbitMQ.</p>
+      <p>Đăng nhập an toàn và nhận cập nhật chuyến trực tiếp theo thời gian thực.</p>
       <p><a href="/" style="color:white">← Quay lại trang đặt chuyến</a></p>
+      <div id="account-bar" hidden><span id="account-name"></span><span id="signalr-status">Đang kết nối trực tiếp...</span><button id="logout" class="small-button">Đăng xuất</button></div>
     </header>
+    <section id="login-panel">
+      <h2 id="auth-title">Đăng nhập điều phối</h2>
+      <div class="auth-tabs">
+        <button type="button" id="show-login">Đăng nhập</button>
+        <button type="button" id="show-register" class="secondary">Tạo tài khoản</button>
+      </div>
+      <p id="auth-notice" role="status" aria-live="polite"></p>
+      <form id="login-form" class="auth-form">
+        <label>Email<input name="email" type="email" maxlength="254" autocomplete="username" required></label>
+        <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Đăng nhập</button>
+      </form>
+      <form id="register-form" class="auth-form" hidden>
+        <label>Họ tên<input name="name" maxlength="100" autocomplete="name" required></label>
+        <label>Email<input name="email" type="email" maxlength="254" autocomplete="email" required></label>
+        <label>Mật khẩu (ít nhất 12 ký tự)<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+        <button>Tạo tài khoản điều phối</button>
+      </form>
+    </section>
+    <div id="ops-content" hidden>
     <p id="notice" role="status" aria-live="polite"></p>
     <section>
       <h2>Thêm tài xế</h2>
@@ -46,8 +67,10 @@
       <div class="heading"><h2>Đơn chuyến</h2><span>Chọn tài xế có xe và đang rảnh để phân công.</span></div>
       <div class="table-wrap"><table><thead><tr><th>Mã chuyến</th><th>Hành khách / tuyến</th><th>Trạng thái</th><th>Tài xế / xe</th><th>Thao tác</th></tr></thead><tbody id="trips"></tbody></table></div>
     </section>
-    <footer>Tuần 2 · Hồ sơ tài xế · Phương tiện · Điều phối thủ công</footer>
+    </div>
+    <footer>Tuần 4 · Đăng nhập · SignalR · RabbitMQ · Quản lý điều phối</footer>
   </main>
+  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@10.0.0/dist/browser/signalr.min.js"></script>
   <script src="/operations.js"></script>
 </body>
 </html>
