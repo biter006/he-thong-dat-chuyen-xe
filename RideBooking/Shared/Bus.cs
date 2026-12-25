@@ -36,7 +36,7 @@ public static class Bus
         channel.QueueBind(NotificationQueue, Exchange, "trip.status");
     }
 
-    public static void Listen(IModel channel, Func<string, Task> handler, ILogger logger)
+    public static void Listen(IModel channel, string queue, Func<string, Task> handler, ILogger logger)
     {
         channel.BasicQos(0, 1, global: false);
         var consumer = new AsyncEventingBasicConsumer(channel);
@@ -48,13 +48,19 @@ public static class Bus
                 await handler(message);
                 channel.BasicAck(delivery.DeliveryTag, multiple: false);
             }
+            catch (System.Text.Json.JsonException exception)
+            {
+                logger.LogError(exception, "Tin nhắn không hợp lệ trong {Queue}; loại bỏ tin nhắn.", queue);
+                channel.BasicNack(delivery.DeliveryTag, multiple: false, requeue: false);
+            }
             catch (Exception exception)
             {
-                logger.LogError(exception, "Xử lý yêu cầu ghép tài xế thất bại; đưa tin nhắn trở lại hàng đợi.");
+                logger.LogError(exception, "Xử lý tin nhắn trong {Queue} thất bại; sẽ thử lại.", queue);
+                await Task.Delay(TimeSpan.FromSeconds(1));
                 channel.BasicNack(delivery.DeliveryTag, multiple: false, requeue: true);
             }
         };
-        channel.BasicConsume(MatchQueue, autoAck: false, consumer);
+        channel.BasicConsume(queue, autoAck: false, consumer);
     }
 }
 

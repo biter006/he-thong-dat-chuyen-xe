@@ -1,34 +1,13 @@
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
+using System.Security.Claims;
 using Shared;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddHostedService<OutboxPublisher>();
 builder.Services.AddSingleton<IPasswordHasher<LocalAccount>, PasswordHasher<LocalAccount>>();
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-    .AddCookie(options =>
-    {
-        options.Cookie.Name = "ridebooking.session";
-        options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Strict;
-        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-        options.ExpireTimeSpan = TimeSpan.FromHours(8);
-        options.SlidingExpiration = true;
-        options.Events.OnRedirectToLogin = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            return Task.CompletedTask;
-        };
-        options.Events.OnRedirectToAccessDenied = context =>
-        {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return Task.CompletedTask;
-        };
-    });
-builder.Services.AddAuthorization(options =>
-    options.AddPolicy("Operations", policy => policy.RequireRole("Admin", "Dispatcher")));
+builder.Services.AddRideSecurity();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -59,35 +38,55 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapGet("/client-config", (IConfiguration config) => Results.Ok(new
+{
+    hubUrl = config["SIGNALR_PUBLIC_URL"] ?? "http://localhost:5051/hubs/trips"
+}));
 app.MapAuthEndpoints();
-app.MapGet("/passengers", () => Results.Ok(Store.Passengers()));
+app.MapOperationsEndpoints();
+app.MapFleetEndpoints();
+app.MapGet("/fare-config", () => Results.Ok(Store.FareConfiguration()));
+app.MapGet("/passengers", () => Results.Ok(Store.Passengers())).RequireAuthorization("Operations");
 app.MapGet("/drivers", () => Results.Ok(Store.Drivers())).RequireAuthorization("Operations");
+app.MapGet("/drivers/available", () => Results.Ok(Store.Drivers().Where(driver => driver.Available)))
+    .RequireAuthorization("Operations");
 app.MapGet("/drivers/{id:long}", (long id) => Store.GetDriver(id) is { } driver
     ? Results.Ok(driver) : Results.NotFound(new { error = "Không tìm thấy tài xế." })).RequireAuthorization("Operations");
 app.MapGet("/vehicles", () => Results.Ok(Store.Vehicles())).RequireAuthorization("Operations");
 app.MapGet("/vehicles/{id:long}", (long id) => Store.GetVehicle(id) is { } vehicle
     ? Results.Ok(vehicle) : Results.NotFound(new { error = "Không tìm thấy xe." })).RequireAuthorization("Operations");
 app.MapGet("/trips", () => Results.Ok(Store.AllTrips())).RequireAuthorization("Operations");
-app.MapPost("/trips", (CreateTrip input) =>
+app.MapPost("/trips", (CreateTrip input, ClaimsPrincipal user) =>
 {
     if (input.UserId <= 0 || string.IsNullOrWhiteSpace(input.Pickup) || string.IsNullOrWhiteSpace(input.Destination)
-        || input.Pickup.Length > 200 || input.Destination.Length > 200)
+        || input.Pickup.Length > 200 || input.Destination.Length > 200 ||
+        !double.IsFinite(input.DistanceKm ?? 0) || input.DistanceKm is < 0 or > 2000 || input.PromoCode?.Length > 40)
     {
         return Results.BadRequest(new { error = "Hãy chọn hành khách và nhập điểm đón, điểm đến (tối đa 200 ký tự)." });
     }
 
+    if (!RideSecurity.CanAccessPassenger(user, input.UserId))
+        return Results.Forbid();
     if (!Store.PassengerExists(input.UserId))
         return Results.NotFound(new { error = "Không tìm thấy hành khách." });
 
-    var trip = Store.Create(input.UserId, input.Pickup.Trim(), input.Destination.Trim());
-    return Results.Created($"/trips/{trip.Id}", trip);
-});
-app.MapGet("/trips/{id:long}", (long id) =>
-    Store.Get(id) is { } trip ? Results.Ok(trip) : Results.NotFound(new { error = "Không tìm thấy chuyến xe." }));
-app.MapGet("/users/{userId:long}/trips", (long userId) =>
-    !Store.PassengerExists(userId)
+    var result = Store.Create(input.UserId, input.Pickup.Trim(), input.Destination.Trim(), input.DistanceKm ?? 0, input.PromoCode);
+    return result.Value is null ? Results.BadRequest(new { error = result.Error })
+        : Results.Created($"/trips/{result.Value.Id}", result.Value);
+}).RequireAuthorization();
+app.MapGet("/trips/{id:long}", (long id, ClaimsPrincipal user) =>
+{
+    var trip = Store.Get(id);
+    if (trip is null) return Results.NotFound(new { error = "Không tìm thấy chuyến xe." });
+    return RideSecurity.CanAccessPassenger(user, trip.UserId) ? Results.Ok(trip) : Results.Forbid();
+}).RequireAuthorization();
+app.MapGet("/users/{userId:long}/trips", (long userId, ClaimsPrincipal user) =>
+{
+    if (!RideSecurity.CanAccessPassenger(user, userId)) return Results.Forbid();
+    return !Store.PassengerExists(userId)
         ? Results.NotFound(new { error = "Không tìm thấy hành khách." })
-        : Results.Ok(Store.History(userId)));
+        : Results.Ok(Store.History(userId));
+}).RequireAuthorization();
 app.MapPost("/drivers", (CreateDriver input) =>
 {
     if (string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 120
@@ -150,7 +149,7 @@ static bool ValidOptionalDate(string? value) => string.IsNullOrWhiteSpace(value)
 
 app.Run();
 
-record CreateTrip(long UserId, string Pickup, string Destination);
+record CreateTrip(long UserId, string Pickup, string Destination, double? DistanceKm, string? PromoCode);
 record CreateDriver(string Name, string? Phone, string? LicenseNumber, string? LicenseExpiry);
 record CreateVehicle(string Plate, string Model, int Seats);
 record SetDriverVehicle(long? VehicleId);

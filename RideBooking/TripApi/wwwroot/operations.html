@@ -9,7 +9,7 @@
 <body class="ops-body">
   <main>
     <header>
-      <span>ĐỀ TÀI 17 · TUẦN 4</span>
+      <span>ĐỀ TÀI 17</span>
       <h1>Điều phối chuyến</h1>
       <p>Đăng nhập an toàn và nhận cập nhật chuyến trực tiếp theo thời gian thực.</p>
       <p><a href="/" style="color:white">← Quay lại trang đặt chuyến</a></p>
@@ -22,20 +22,27 @@
         <button type="button" id="show-register" class="secondary">Tạo tài khoản</button>
       </div>
       <p id="auth-notice" role="status" aria-live="polite"></p>
-      <form id="login-form" class="auth-form">
+      <form id="login-form" class="auth-form" method="post">
         <label>Email<input name="email" type="email" maxlength="254" autocomplete="username" required></label>
         <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label>
         <button>Đăng nhập</button>
       </form>
-      <form id="register-form" class="auth-form" hidden>
+      <form id="register-form" class="auth-form" method="post" hidden>
         <label>Họ tên<input name="name" maxlength="100" autocomplete="name" required></label>
         <label>Email<input name="email" type="email" maxlength="254" autocomplete="email" required></label>
         <label>Mật khẩu (ít nhất 12 ký tự)<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+        <label>Mã mời điều phối<input name="inviteCode" type="password" autocomplete="off" required></label>
         <button>Tạo tài khoản điều phối</button>
       </form>
     </section>
     <div id="ops-content" hidden>
     <p id="notice" role="status" aria-live="polite"></p>
+    <section>
+      <h2>Tổng quan vận hành</h2>
+      <div id="dashboard" class="metrics"></div>
+      <h3>Cảnh báo</h3>
+      <ul id="alerts"></ul>
+    </section>
     <section>
       <h2>Thêm tài xế</h2>
       <form id="driver-form" class="form-row">
@@ -44,6 +51,17 @@
         <label>Số bằng lái<input name="licenseNumber" maxlength="40" placeholder="B2-001"></label>
         <label>Ngày hết hạn<input name="licenseExpiry" type="date"></label>
         <button>Thêm tài xế</button>
+      </form>
+    </section>
+    <section id="edit-driver" hidden>
+      <h2>Cập nhật hồ sơ tài xế</h2>
+      <form id="edit-driver-form" class="form-row">
+        <label>Họ tên<input name="name" maxlength="120" required></label>
+        <label>Số điện thoại<input name="phone" maxlength="30"></label>
+        <label>Số bằng lái<input name="licenseNumber" maxlength="40"></label>
+        <label>Ngày hết hạn<input name="licenseExpiry" type="date"></label>
+        <button>Lưu hồ sơ</button>
+        <button type="button" id="cancel-edit" class="secondary">Đóng</button>
       </form>
     </section>
     <section>
@@ -61,16 +79,108 @@
     </section>
     <section>
       <h2>Danh sách xe</h2>
-      <div class="table-wrap"><table><thead><tr><th>Xe</th><th>Số ghế</th><th>Tài xế</th><th>Tình trạng</th></tr></thead><tbody id="vehicles"></tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Xe</th><th>Số ghế</th><th>Tài xế</th><th>Tình trạng</th><th>Lịch bảo dưỡng</th></tr></thead><tbody id="vehicles"></tbody></table></div>
     </section>
     <section>
       <div class="heading"><h2>Đơn chuyến</h2><span>Chọn tài xế có xe và đang rảnh để phân công.</span></div>
       <div class="table-wrap"><table><thead><tr><th>Mã chuyến</th><th>Hành khách / tuyến</th><th>Trạng thái</th><th>Tài xế / xe</th><th>Thao tác</th></tr></thead><tbody id="trips"></tbody></table></div>
     </section>
+    <section>
+      <h2>Báo cáo tài chính</h2>
+      <form id="report-form" class="form-row">
+        <label>Từ ngày<input id="report-from" type="date" required></label>
+        <label>Đến ngày<input id="report-to" type="date" required></label>
+        <button>Xem báo cáo</button>
+      </form>
+      <div id="finance" class="metrics"></div>
+      <h3>Ghi chi phí</h3>
+      <form id="expense-form" class="form-row">
+        <label>Loại<select name="category">
+          <option value="Fuel">Nhiên liệu</option><option value="Toll">Cầu đường</option>
+          <option value="Maintenance">Bảo dưỡng</option><option value="Other">Khác</option>
+        </select></label>
+        <label>Số tiền (₫)<input name="amount" type="number" min="1" max="1000000000" required></label>
+        <label>Ngày<input name="date" type="date" required></label>
+        <label>Ghi chú<input name="note" maxlength="200" required></label>
+        <button>Ghi chi phí</button>
+      </form>
+      <ul id="expense-list"></ul>
+    </section>
+    <section>
+      <h2>Khách hàng và ưu đãi</h2>
+      <form id="customer-form" class="form-row">
+        <label>Khách hàng<select name="id" class="customer-select" required></select></label>
+        <label>Nhóm<select name="segment"><option>Regular</option><option>VIP</option><option>Agency</option></select></label>
+        <label>Đại lý<input name="agency" maxlength="120"></label><button>Lưu khách hàng</button>
+      </form>
+      <form id="promotion-form" class="form-row">
+        <label>Mã ưu đãi<input name="code" maxlength="40" required></label>
+        <label>Giảm (%)<input name="percent" type="number" min="1" max="100" required></label>
+        <label>Hết hạn<input name="expires" type="date" required></label>
+        <label>Trạng thái<select name="active"><option value="true">Hoạt động</option><option value="false">Tắt</option></select></label>
+        <button>Lưu mã</button>
+      </form>
+      <ul id="promotion-list"></ul>
+    </section>
+    <section>
+      <h2>Tuyến và lịch chạy</h2>
+      <form id="route-form" class="form-row">
+        <label>Tuyến cần sửa<select name="id"><option value="">Tuyến mới</option></select></label>
+        <label>Tên tuyến<input name="name" maxlength="100" required></label>
+        <label>Điểm đi<input name="pickup" maxlength="200" required></label>
+        <label>Điểm đến<input name="destination" maxlength="200" required></label>
+        <label>Điểm dừng<input name="stops" maxlength="1000"></label>
+        <label>Giờ chạy<input name="schedule" type="time" required></label>
+        <label>Giá tuyến (₫)<input name="fixedFare" type="number" min="1" max="100000000" required></label>
+        <button>Lưu tuyến</button>
+      </form>
+      <ul id="route-list"></ul>
+    </section>
+    <section>
+      <h2>Ca làm và đánh giá tài xế</h2>
+      <form id="shift-form" class="form-row">
+        <label>Tài xế<select name="driverId" class="driver-select" required></select></label>
+        <label>Ngày<input name="date" type="date" required></label>
+        <label>Bắt đầu<input name="start" type="time" required></label>
+        <label>Kết thúc<input name="end" type="time" required></label>
+        <button>Thêm ca</button>
+      </form>
+      <ul id="shift-list"></ul>
+      <form id="feedback-form" class="form-row">
+        <label>Tài xế<select name="driverId" class="driver-select" required></select></label>
+        <label>Loại<select name="kind"><option value="Rating">Đánh giá</option><option value="Complaint">Khiếu nại</option><option value="Violation">Vi phạm</option></select></label>
+        <label>Điểm (1 đến 5)<input name="rating" type="number" min="1" max="5" value="5"></label>
+        <label>Ghi chú<input name="note" maxlength="500" required></label>
+        <button>Ghi nhận</button>
+      </form>
+      <ul id="feedback-list"></ul>
+    </section>
+    <section>
+      <h2>Hoa hồng và thanh toán tài xế</h2>
+      <div class="table-wrap"><table><thead><tr><th>Tài xế</th><th>Chuyến xong</th><th>Km</th><th>Điểm</th><th>Hoa hồng</th><th>Đã trả</th></tr></thead><tbody id="driver-summary"></tbody></table></div>
+      <form id="payout-form" class="form-row">
+        <label>Tài xế<select name="driverId" class="driver-select" required></select></label>
+        <label>Số tiền (₫)<input name="amount" type="number" min="1" max="1000000000" required></label>
+        <label>Ghi chú<input name="note" maxlength="200" required></label><button>Ghi thanh toán</button>
+      </form>
+      <ul id="payout-list"></ul>
+    </section>
+    <section>
+      <h2>Vị trí tài xế</h2>
+      <p>Chọn tài xế để xem vị trí cuối. Chia sẻ vị trí dùng GPS của thiết bị đang mở trang khi bạn cấp quyền.</p>
+      <label>Tài xế<select id="location-driver" class="driver-select"></select></label>
+      <div class="auth-tabs">
+        <button id="share-location">Chia sẻ vị trí thiết bị</button>
+        <button id="stop-location" class="secondary">Dừng chia sẻ</button>
+      </div>
+      <p id="location-status"></p>
+      <iframe id="location-map" title="Bản đồ vị trí tài xế" loading="lazy" hidden></iframe>
+    </section>
     </div>
-    <footer>Tuần 4 · Đăng nhập · SignalR · RabbitMQ · Quản lý điều phối</footer>
+    <footer>RideBooking · SignalR · RabbitMQ · Điều phối</footer>
   </main>
-  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@10.0.0/dist/browser/signalr.min.js"></script>
+  <script src="/signalr.min.js"></script>
   <script src="/operations.js"></script>
+  <script src="/fleet.js"></script>
 </body>
 </html>

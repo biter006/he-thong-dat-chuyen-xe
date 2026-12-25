@@ -1,5 +1,6 @@
-x-ridebooking-environment: &ridebooking-environment
+x-ride-environment: &ride-environment
   DB_PATH: /data/rides.db
+  DATA_PROTECTION_KEYS: /data/keys
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_USER: ${RABBITMQ_USER:-rides}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-rides-demo}
@@ -11,8 +12,7 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-rides}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-rides-demo}
     ports:
-      - "127.0.0.1:5672:5672"
-      - "127.0.0.1:15672:15672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15673}:15672"
     volumes:
       - rabbitdata:/var/lib/rabbitmq
     healthcheck:
@@ -20,19 +20,24 @@ services:
       interval: 10s
       timeout: 10s
       retries: 12
+    restart: unless-stopped
 
   api:
     build:
       context: .
-      args:
-        PROJECT: TripApi
+      dockerfile: TripApi/Dockerfile
     environment:
-      <<: *ridebooking-environment
+      <<: *ride-environment
       ASPNETCORE_URLS: http://+:8080
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      DISPATCHER_INVITE_CODE: ${DISPATCHER_INVITE_CODE:-}
+      SIGNALR_PUBLIC_URL: ${SIGNALR_PUBLIC_URL:-http://localhost:5051/hubs/trips}
+      FARE_BASE_VND: ${FARE_BASE_VND:-10000}
+      FARE_PER_KM_VND: ${FARE_PER_KM_VND:-12000}
+      COMMISSION_PERCENT: ${COMMISSION_PERCENT:-15}
     ports:
-      - "127.0.0.1:5050:8080"
+      - "127.0.0.1:${API_PORT:-5050}:8080"
     volumes:
       - ridedata:/data
     depends_on:
@@ -43,9 +48,8 @@ services:
   matching-worker:
     build:
       context: .
-      args:
-        PROJECT: MatchingWorker
-    environment: *ridebooking-environment
+      dockerfile: MatchingWorker/Dockerfile
+    environment: *ride-environment
     volumes:
       - ridedata:/data
     depends_on:
@@ -56,14 +60,15 @@ services:
   notifications:
     build:
       context: .
-      args:
-        PROJECT: NotificationService
+      dockerfile: NotificationService/Dockerfile
     environment:
-      <<: *ridebooking-environment
+      <<: *ride-environment
       ASPNETCORE_URLS: http://+:8080
-      SIGNALR_ALLOWED_ORIGIN: http://localhost:5050
+      SIGNALR_ALLOWED_ORIGIN: ${APP_ORIGIN:-http://localhost:5050}
     ports:
-      - "127.0.0.1:5051:8080"
+      - "127.0.0.1:${NOTIFICATION_PORT:-5051}:8080"
+    volumes:
+      - ridedata:/data
     depends_on:
       rabbitmq:
         condition: service_healthy

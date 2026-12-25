@@ -1,8 +1,9 @@
-.git
-.env
-**/bin/
-**/obj/
-data/
-*.db
-*.db-shm
-*.db-wal
+**/bin
+**/obj
+**/data
+**/.env
+**/.git
+**/.vs
+**/node_modules
+docs
+*.db*

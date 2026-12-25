@@ -17,7 +17,7 @@ sealed class Matcher(ILogger<Matcher> logger) : BackgroundService
                 using var connection = Bus.Connect();
                 using var channel = connection.CreateModel();
                 Bus.Setup(channel);
-                Bus.Listen(channel, HandleMessage, logger);
+                Bus.Listen(channel, Bus.MatchQueue, HandleMessage, logger);
                 logger.LogInformation("Matching Worker đang chờ yêu cầu chuyến.");
 
                 while (!stoppingToken.IsCancellationRequested && connection.IsOpen && channel.IsOpen)

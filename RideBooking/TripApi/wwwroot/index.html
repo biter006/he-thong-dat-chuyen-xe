@@ -3,28 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>RideBooking · Tuần 4</title>
+  <title>RideBooking - Đặt chuyến</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <main>
     <header>
-      <span>ĐỀ TÀI 17 · TUẦN 4</span>
+      <span>ĐỀ TÀI 17</span>
       <h1>Đặt chuyến xe</h1>
-      <p>Đặt chuyến mới; hệ thống tìm tài xế và cập nhật trạng thái trực tiếp.</p>
+      <p>Đặt chuyến và theo dõi trạng thái trực tiếp.</p>
       <p><a href="/operations.html" style="color:white">Mở trang điều phối chuyến →</a></p>
+      <div id="passenger-bar" hidden><span id="passenger-name"></span> <button id="passenger-logout">Đăng xuất</button></div>
     </header>
+    <section id="passenger-auth">
+      <h2>Hành khách</h2>
+      <div class="auth-tabs">
+        <button type="button" id="passenger-login-tab">Đăng nhập</button>
+        <button type="button" id="passenger-register-tab" class="secondary">Tạo tài khoản</button>
+      </div>
+      <p id="auth-message" role="status"></p>
+      <form id="passenger-login" class="auth-form" method="post">
+        <label>Email<input name="email" type="email" autocomplete="username" required></label>
+        <label>Mật khẩu<input name="password" type="password" autocomplete="current-password" required></label>
+        <button>Đăng nhập</button>
+      </form>
+      <form id="passenger-register" class="auth-form" method="post" hidden>
+        <label>Họ tên<input name="name" maxlength="100" autocomplete="name" required></label>
+        <label>Email<input name="email" type="email" maxlength="254" autocomplete="email" required></label>
+        <label>Mật khẩu (ít nhất 12 ký tự)<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+        <button>Tạo tài khoản</button>
+      </form>
+    </section>
+    <div id="passenger-content" hidden>
     <section>
       <h2>Tạo chuyến mới</h2>
-      <label>Hành khách
-        <select id="passenger" aria-label="Chọn hành khách"></select>
+      <label>Tuyến có sẵn
+        <select id="route"><option value="">Nhập điểm đi và điểm đến</option></select>
       </label>
+      <p id="route-info"></p>
       <label>Điểm đón
         <input id="pickup" maxlength="200" placeholder="Ví dụ: Trường ICTU">
       </label>
       <label>Điểm đến
         <input id="destination" maxlength="200" placeholder="Ví dụ: Bến xe Thái Nguyên">
       </label>
+      <label>Quãng đường dự kiến (km)
+        <input id="distance" type="number" min="0.1" max="2000" step="0.1" value="5">
+      </label>
+      <label>Mã ưu đãi (nếu có)<input id="promo" maxlength="40"></label>
+      <p id="fare-estimate"></p>
       <button id="create">Đặt chuyến</button>
       <p id="message" role="status"></p>
     </section>
@@ -40,9 +67,10 @@
       </div>
       <div id="trips" aria-live="polite">Đang tải...</div>
     </section>
-    <footer>Tuần 4 · ASP.NET Core · SQLite · RabbitMQ · SignalR</footer>
+    </div>
+    <footer>RideBooking · ASP.NET Core · SQLite · RabbitMQ · SignalR</footer>
   </main>
-  <script src="https://cdn.jsdelivr.net/npm/@microsoft/signalr@10.0.0/dist/browser/signalr.min.js"></script>
+  <script src="/signalr.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

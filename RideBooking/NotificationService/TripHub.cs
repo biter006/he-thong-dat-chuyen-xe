@@ -1,20 +1,28 @@
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.Authorization;
+using System.Security.Claims;
+using Shared;
 
 namespace NotificationService;
 
+[Authorize]
 public sealed class TripHub : Hub
 {
-    private const string UserGroupKey = "trip-user-group";
+    internal const string OperationsGroup = "operations";
 
     public async Task JoinUser(long userId)
     {
-        if (userId <= 0) throw new HubException("Mã hành khách không hợp lệ.");
-
-        if (Context.Items.TryGetValue(UserGroupKey, out var previous) && previous is long previousId)
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(previousId));
-
+        if (userId <= 0 || Context.User?.IsInRole("Passenger") != true ||
+            Context.User.FindFirstValue(RideSecurity.PassengerIdClaim) != userId.ToString())
+            throw new HubException("Không có quyền nhận thông báo của hành khách này.");
         await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(userId));
-        Context.Items[UserGroupKey] = userId;
+    }
+
+    public async Task JoinOperations()
+    {
+        if (Context.User?.IsInRole("Admin") != true && Context.User?.IsInRole("Dispatcher") != true)
+            throw new HubException("Không có quyền nhận thông báo điều phối.");
+        await Groups.AddToGroupAsync(Context.ConnectionId, OperationsGroup);
     }
 
     internal static string GroupName(long userId) => $"trip-user-{userId}";

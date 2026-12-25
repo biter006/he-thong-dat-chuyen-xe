@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
@@ -11,7 +13,17 @@ public static class AuthEndpoints
     public static void MapAuthEndpoints(this WebApplication app)
     {
         app.MapPost("/auth/register", (RegisterRequest request, HttpContext context,
-            IPasswordHasher<LocalAccount> passwordHasher) => Register(request, context, passwordHasher))
+            IPasswordHasher<LocalAccount> passwordHasher) => Register(request, context, passwordHasher, "Passenger"))
+            .RequireRateLimiting("auth");
+        app.MapPost("/auth/register-dispatcher", (RegisterRequest request, HttpContext context,
+            IPasswordHasher<LocalAccount> passwordHasher, IConfiguration config) =>
+        {
+            var expected = config["DISPATCHER_INVITE_CODE"];
+            if (string.IsNullOrWhiteSpace(expected) || expected.Length < 12 ||
+                !CodesMatch(expected, request.InviteCode ?? ""))
+                return Task.FromResult<IResult>(Results.BadRequest(new { error = "Mã mời điều phối không hợp lệ." }));
+            return Register(request, context, passwordHasher, "Dispatcher");
+        })
             .RequireRateLimiting("auth");
         app.MapPost("/auth/login", (LoginRequest request, HttpContext context,
             IPasswordHasher<LocalAccount> passwordHasher) => Login(request, context, passwordHasher))
@@ -23,14 +35,15 @@ public static class AuthEndpoints
             id = user.FindFirstValue(ClaimTypes.NameIdentifier),
             name = user.Identity?.Name,
             email = user.FindFirstValue(ClaimTypes.Email),
-            role = user.FindFirstValue(ClaimTypes.Role)
+            role = user.FindFirstValue(ClaimTypes.Role),
+            passengerId = user.FindFirstValue(RideSecurity.PassengerIdClaim)
         })).RequireAuthorization();
     }
 
     private static async Task<IResult> Register(
         RegisterRequest request,
         HttpContext context,
-        IPasswordHasher<LocalAccount> passwordHasher)
+        IPasswordHasher<LocalAccount> passwordHasher, string role)
     {
         var name = request.Name?.Trim() ?? "";
         var email = request.Email?.Trim() ?? "";
@@ -39,9 +52,9 @@ public static class AuthEndpoints
             || email.Length > 254 || password.Length < 12 || password.Length > 200)
             return Results.BadRequest(new { error = "Nhập họ tên, email hợp lệ và mật khẩu từ 12 ký tự." });
 
-        var accountForHash = new LocalAccount(0, name, email, "", "Dispatcher", "Active");
+        var accountForHash = new LocalAccount(0, name, email, "", role, "Active");
         var passwordHash = passwordHasher.HashPassword(accountForHash, password);
-        var account = Store.CreateAccount(name, email, passwordHash, "Dispatcher");
+        var account = Store.CreateAccount(name, email, passwordHash, role);
         if (account is null)
             return Results.Conflict(new { error = "Email này đã được đăng ký." });
 
@@ -73,13 +86,15 @@ public static class AuthEndpoints
 
     private static async Task SignIn(HttpContext context, LocalAccount account)
     {
-        var claims = new[]
+        var claims = new List<Claim>
         {
             new Claim(ClaimTypes.NameIdentifier, account.Id.ToString()),
             new Claim(ClaimTypes.Name, account.Name),
             new Claim(ClaimTypes.Email, account.Email),
             new Claim(ClaimTypes.Role, account.Role)
         };
+        if (account.PassengerId is { } passengerId)
+            claims.Add(new Claim(RideSecurity.PassengerIdClaim, passengerId.ToString()));
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
         await context.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
             new ClaimsPrincipal(identity),
@@ -91,9 +106,14 @@ public static class AuthEndpoints
         id = account.Id,
         name = account.Name,
         email = account.Email,
-        role = account.Role
+        role = account.Role,
+        passengerId = account.PassengerId
     };
 
-    public sealed record RegisterRequest(string? Name, string? Email, string? Password);
+    private static bool CodesMatch(string expected, string actual) =>
+        CryptographicOperations.FixedTimeEquals(SHA256.HashData(Encoding.UTF8.GetBytes(expected)),
+            SHA256.HashData(Encoding.UTF8.GetBytes(actual)));
+
+    public sealed record RegisterRequest(string? Name, string? Email, string? Password, string? InviteCode);
     public sealed record LoginRequest(string? Email, string? Password);
 }

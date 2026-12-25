@@ -18,7 +18,7 @@ public sealed class TripEventSubscriber(
                 using var connection = Bus.Connect();
                 using var channel = connection.CreateModel();
                 Bus.Setup(channel);
-                Bus.Listen(channel, HandleMessage, logger);
+                Bus.Listen(channel, Bus.NotificationQueue, HandleMessage, logger);
                 logger.LogInformation("Notification Service đang chờ cập nhật chuyến.");
 
                 while (!stoppingToken.IsCancellationRequested && connection.IsOpen && channel.IsOpen)
@@ -44,8 +44,9 @@ public sealed class TripEventSubscriber(
         if (message.TripId <= 0 || message.UserId <= 0)
             throw new JsonException("Tin nhắn trạng thái chuyến thiếu mã hợp lệ.");
 
-        await hub.Clients.Group(TripHub.GroupName(message.UserId))
-            .SendAsync("TripChanged", message);
+        await Task.WhenAll(
+            hub.Clients.Group(TripHub.GroupName(message.UserId)).SendAsync("TripChanged", message),
+            hub.Clients.Group(TripHub.OperationsGroup).SendAsync("TripChanged", message));
         logger.LogInformation("Đã gửi cập nhật chuyến #{TripId} cho hành khách {UserId}.",
             message.TripId, message.UserId);
     }

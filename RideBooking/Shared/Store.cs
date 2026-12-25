@@ -2,23 +2,25 @@ using Microsoft.Data.Sqlite;
 
 namespace Shared;
 
-public sealed record Passenger(long Id, string Name);
+public sealed record Passenger(long Id, string Name, string Segment = "Regular", string? Agency = null);
 public sealed record Trip(long Id, long UserId, string PassengerName, string Pickup, string Destination,
     string Status, string CreatedAt, long? DriverId = null, string? DriverName = null,
-    long? VehicleId = null, string? VehiclePlate = null);
+    long? VehicleId = null, string? VehiclePlate = null, double DistanceKm = 0,
+    long Fare = 0, string PaymentStatus = "Unpaid", long Discount = 0, string? PromoCode = null);
 public sealed record Driver(long Id, string Name, string? Phone, string? LicenseNumber,
     string? LicenseExpiry, string Status, bool Available, long? VehicleId,
     string? VehiclePlate, string? VehicleModel);
 public sealed record Vehicle(long Id, string Plate, string Model, int Seats,
-    string Status, bool Available, long? DriverId, string? DriverName);
+    string Status, bool Available, long? DriverId, string? DriverName, string? NextMaintenance = null);
 public sealed record OperationResult<T>(T? Value, string? Error);
 public sealed record MatchAttempt(bool TripWasWaiting, Trip? AssignedTrip);
 public sealed record OutboxMessage(long Id, string RoutingKey, string Payload);
-public sealed record LocalAccount(long Id, string Name, string Email, string PasswordHash, string Role, string Status);
+public sealed record LocalAccount(long Id, string Name, string Email, string PasswordHash, string Role, string Status,
+    long? PassengerId = null);
 public sealed record TripChangedMessage(long TripId, long UserId, string Status, long? DriverId,
     string? DriverName, string? VehiclePlate);
 
-public static class Store
+public static partial class Store
 {
     private static string DatabasePath => Environment.GetEnvironmentVariable("DB_PATH") ?? "data/rides-week1.db";
     private static string ConnectionString => new SqliteConnectionStringBuilder
@@ -138,10 +140,64 @@ public static class Store
                 Execute(connection, "ALTER TABLE trips ADD COLUMN driver_id INTEGER REFERENCES drivers(id)");
             if (!HasColumn(connection, "trips", "vehicle_id"))
                 Execute(connection, "ALTER TABLE trips ADD COLUMN vehicle_id INTEGER REFERENCES vehicles(id)");
+            if (!HasColumn(connection, "accounts", "passenger_id"))
+                Execute(connection, "ALTER TABLE accounts ADD COLUMN passenger_id INTEGER REFERENCES passengers(id)");
+            if (!HasColumn(connection, "trips", "distance_km"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN distance_km REAL NOT NULL DEFAULT 0");
+            if (!HasColumn(connection, "trips", "fare"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN fare INTEGER NOT NULL DEFAULT 0");
+            if (!HasColumn(connection, "trips", "payment_status"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'Unpaid'");
+            if (!HasColumn(connection, "trips", "paid_at"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN paid_at TEXT");
+            if (!HasColumn(connection, "trips", "payment_method"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN payment_method TEXT");
+            if (!HasColumn(connection, "vehicles", "next_maintenance"))
+                Execute(connection, "ALTER TABLE vehicles ADD COLUMN next_maintenance TEXT");
+            if (!HasColumn(connection, "passengers", "segment"))
+                Execute(connection, "ALTER TABLE passengers ADD COLUMN segment TEXT NOT NULL DEFAULT 'Regular'");
+            if (!HasColumn(connection, "passengers", "agency"))
+                Execute(connection, "ALTER TABLE passengers ADD COLUMN agency TEXT");
+            if (!HasColumn(connection, "trips", "discount"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN discount INTEGER NOT NULL DEFAULT 0");
+            if (!HasColumn(connection, "trips", "promo_code"))
+                Execute(connection, "ALTER TABLE trips ADD COLUMN promo_code TEXT");
 
             Execute(connection, """
             CREATE INDEX IF NOT EXISTS ix_trips_status_driver ON trips(status, driver_id);
             CREATE INDEX IF NOT EXISTS ix_outbox_pending ON outbox(sent, id);
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_accounts_passenger ON accounts(passenger_id);
+            CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                amount INTEGER NOT NULL CHECK(amount > 0),
+                expense_date TEXT NOT NULL,
+                note TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS routes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, pickup TEXT NOT NULL,
+                destination TEXT NOT NULL, stops TEXT NOT NULL, schedule TEXT NOT NULL, fixed_fare INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS promotions (
+                code TEXT PRIMARY KEY COLLATE NOCASE, percent INTEGER NOT NULL, expires TEXT NOT NULL, active INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS driver_shifts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, driver_id INTEGER NOT NULL REFERENCES drivers(id),
+                work_date TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
+                checked_in_at TEXT, checked_out_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS driver_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, driver_id INTEGER NOT NULL REFERENCES drivers(id),
+                rating INTEGER, kind TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS driver_locations (
+                driver_id INTEGER PRIMARY KEY REFERENCES drivers(id), latitude REAL NOT NULL,
+                longitude REAL NOT NULL, updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS driver_payouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, driver_id INTEGER NOT NULL REFERENCES drivers(id),
+                amount INTEGER NOT NULL, paid_at TEXT NOT NULL, note TEXT NOT NULL
+            );
             INSERT OR IGNORE INTO vehicles(id, plate, model, seats, status)
                 VALUES (1, '20A-12345', 'Toyota Vios', 5, 'Assigned'),
                        (2, '20B-67890', 'Mitsubishi Xpander', 7, 'Assigned'),
@@ -162,10 +218,10 @@ public static class Store
     public static List<Passenger> Passengers()
     {
         using var connection = Open();
-        using var command = Command(connection, "SELECT id, name FROM passengers ORDER BY id");
+        using var command = Command(connection, "SELECT id, name, segment, agency FROM passengers ORDER BY id");
         using var reader = command.ExecuteReader();
         var passengers = new List<Passenger>();
-        while (reader.Read()) passengers.Add(new(reader.GetInt64(0), reader.GetString(1)));
+        while (reader.Read()) passengers.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), NullableString(reader, 3)));
         return passengers;
     }
 
@@ -180,7 +236,7 @@ public static class Store
     {
         using var command = Command(connection, """
             SELECT t.id, t.user_id, p.name, t.pickup, t.destination, t.status, t.created_at,
-                   t.driver_id, d.name, t.vehicle_id, v.plate
+                   t.driver_id, d.name, t.vehicle_id, v.plate, t.distance_km, t.fare, t.payment_status, t.discount, t.promo_code
             FROM trips t
             JOIN passengers p ON p.id = t.user_id
             LEFT JOIN drivers d ON d.id = t.driver_id
@@ -197,11 +253,12 @@ public static class Store
         reader.IsDBNull(7) ? null : reader.GetInt64(7),
         reader.IsDBNull(8) ? null : reader.GetString(8),
         reader.IsDBNull(9) ? null : reader.GetInt64(9),
-        reader.IsDBNull(10) ? null : reader.GetString(10));
+        reader.IsDBNull(10) ? null : reader.GetString(10), reader.GetDouble(11),
+        reader.GetInt64(12), reader.GetString(13), reader.GetInt64(14), NullableString(reader, 15));
 
     private static string TripsQuery => """
         SELECT t.id, t.user_id, p.name, t.pickup, t.destination, t.status, t.created_at,
-               t.driver_id, d.name, t.vehicle_id, v.plate
+               t.driver_id, d.name, t.vehicle_id, v.plate, t.distance_km, t.fare, t.payment_status, t.discount, t.promo_code
         FROM trips t
         JOIN passengers p ON p.id = t.user_id
         LEFT JOIN drivers d ON d.id = t.driver_id
@@ -234,24 +291,31 @@ public static class Store
         return trips;
     }
 
-    public static Trip Create(long userId, string pickup, string destination)
+    public static OperationResult<Trip> Create(long userId, string pickup, string destination, double distanceKm, string? promoCode)
     {
         using var connection = Open();
         Execute(connection, "BEGIN IMMEDIATE");
         try
         {
+            var quote = Quote(connection, userId, pickup, destination, distanceKm, promoCode);
+            if (quote.Value is null)
+            {
+                Execute(connection, "COMMIT");
+                return new(null, quote.Error);
+            }
             using var command = Command(connection, """
-                INSERT INTO trips(user_id, pickup, destination, status, created_at)
-                VALUES ($userId, $pickup, $destination, 'Requested', $createdAt);
+                INSERT INTO trips(user_id, pickup, destination, status, created_at, distance_km, fare, discount, promo_code)
+                VALUES ($userId, $pickup, $destination, 'Requested', $createdAt, $distance, $fare, $discount, $promo);
                 SELECT last_insert_rowid();
                 """, ("$userId", userId), ("$pickup", pickup), ("$destination", destination),
-                ("$createdAt", DateTimeOffset.UtcNow.ToString("O")));
+                ("$createdAt", DateTimeOffset.UtcNow.ToString("O")), ("$distance", distanceKm),
+                ("$fare", quote.Value.Fare), ("$discount", quote.Value.Discount), ("$promo", quote.Value.PromoCode));
             var id = Convert.ToInt64(command.ExecuteScalar());
             var trip = ReadTrip(connection, id)!;
             var payload = System.Text.Json.JsonSerializer.Serialize(new { tripId = id });
             Execute(connection, "INSERT INTO outbox(routing_key, payload) VALUES ('trip.match', $payload)", ("$payload", payload));
             Execute(connection, "COMMIT");
-            return trip;
+            return new(trip, null);
         }
         catch
         {
@@ -279,6 +343,8 @@ public static class Store
                 JOIN vehicles v ON v.id = d.vehicle_id
                 WHERE d.status = 'Active'
                   AND v.status = 'Assigned'
+                  AND d.license_number IS NOT NULL AND trim(d.license_number) <> ''
+                  AND d.license_expiry >= date('now', '+7 hours')
                   AND NOT EXISTS (
                       SELECT 1 FROM trips active
                       WHERE active.driver_id = d.id AND active.status IN ('Matched', 'InProgress')
@@ -331,7 +397,7 @@ public static class Store
     {
         using var connection = Open();
         using var command = Command(connection,
-            "SELECT id, name, email, password_hash, role, status FROM accounts WHERE email = $email COLLATE NOCASE",
+            "SELECT id, name, email, password_hash, role, status, passenger_id FROM accounts WHERE email = $email COLLATE NOCASE",
             ("$email", email.Trim()));
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadAccount(reader) : null;
@@ -340,20 +406,35 @@ public static class Store
     public static LocalAccount? CreateAccount(string name, string email, string passwordHash, string role)
     {
         using var connection = Open();
+        Execute(connection, "BEGIN IMMEDIATE");
         try
         {
+            long? passengerId = null;
+            if (role == "Passenger")
+            {
+                using var passenger = Command(connection,
+                    "INSERT INTO passengers(name) VALUES ($name); SELECT last_insert_rowid();", ("$name", name.Trim()));
+                passengerId = Convert.ToInt64(passenger.ExecuteScalar());
+            }
             using var command = Command(connection, """
-                INSERT INTO accounts(name, email, password_hash, role, status, created_at)
-                VALUES ($name, $email, $passwordHash, $role, 'Active', $createdAt);
+                INSERT INTO accounts(name, email, password_hash, role, status, created_at, passenger_id)
+                VALUES ($name, $email, $passwordHash, $role, 'Active', $createdAt, $passengerId);
                 SELECT last_insert_rowid();
                 """, ("$name", name.Trim()), ("$email", email.Trim()), ("$passwordHash", passwordHash),
-                ("$role", role), ("$createdAt", DateTimeOffset.UtcNow.ToString("O")));
+                ("$role", role), ("$createdAt", DateTimeOffset.UtcNow.ToString("O")), ("$passengerId", passengerId));
             var id = Convert.ToInt64(command.ExecuteScalar());
+            Execute(connection, "COMMIT");
             return FindAccountById(id);
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
         {
+            Execute(connection, "ROLLBACK");
             return null;
+        }
+        catch
+        {
+            Execute(connection, "ROLLBACK");
+            throw;
         }
     }
 
@@ -361,18 +442,20 @@ public static class Store
     {
         using var connection = Open();
         using var command = Command(connection,
-            "SELECT id, name, email, password_hash, role, status FROM accounts WHERE id = $id", ("$id", id));
+            "SELECT id, name, email, password_hash, role, status, passenger_id FROM accounts WHERE id = $id", ("$id", id));
         using var reader = command.ExecuteReader();
         return reader.Read() ? ReadAccount(reader) : null;
     }
 
     private static LocalAccount ReadAccount(SqliteDataReader reader) => new(
         reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-        reader.GetString(4), reader.GetString(5));
+        reader.GetString(4), reader.GetString(5), reader.IsDBNull(6) ? null : reader.GetInt64(6));
 
     public static LocalAccount? EnsureAdmin(string email, string passwordHash)
     {
         var existing = FindAccountByEmail(email);
+        if (existing is not null && existing.Role != "Admin")
+            throw new InvalidOperationException("ADMIN_EMAIL đã thuộc một tài khoản không có vai trò Admin.");
         return existing ?? CreateAccount("Quản trị viên", email, passwordHash, "Admin");
     }
 
@@ -389,7 +472,9 @@ public static class Store
         using var connection = Open();
         using var command = Command(connection, """
             SELECT d.id, d.name, d.phone, d.license_number, d.license_expiry, d.status,
-                   CASE WHEN d.status = 'Active' AND d.vehicle_id IS NOT NULL AND NOT EXISTS(
+                   CASE WHEN d.status = 'Active' AND d.vehicle_id IS NOT NULL
+                       AND d.license_number IS NOT NULL AND trim(d.license_number) <> ''
+                       AND d.license_expiry >= date('now', '+7 hours') AND NOT EXISTS(
                        SELECT 1 FROM trips t WHERE t.driver_id = d.id AND t.status IN ('Matched','InProgress')
                    ) THEN 1 ELSE 0 END,
                    d.vehicle_id, v.plate, v.model
@@ -417,7 +502,7 @@ public static class Store
                    CASE WHEN v.status = 'Assigned' AND d.status = 'Active' AND NOT EXISTS(
                        SELECT 1 FROM trips t WHERE t.vehicle_id = v.id AND t.status IN ('Matched','InProgress')
                    ) THEN 1 ELSE 0 END,
-                   d.id, d.name
+                   d.id, d.name, v.next_maintenance
             FROM vehicles v LEFT JOIN drivers d ON d.vehicle_id = v.id
             ORDER BY v.id
             """);
@@ -426,7 +511,7 @@ public static class Store
         while (reader.Read()) vehicles.Add(new(
             reader.GetInt64(0), reader.GetString(1), reader.GetString(2), checked((int)reader.GetInt64(3)),
             reader.GetString(4), reader.GetInt64(5) == 1,
-            reader.IsDBNull(6) ? null : reader.GetInt64(6), NullableString(reader, 7)));
+            reader.IsDBNull(6) ? null : reader.GetInt64(6), NullableString(reader, 7), NullableString(reader, 8)));
         return vehicles;
     }
 
@@ -540,6 +625,7 @@ public static class Store
             using var driverCommand = Command(connection, """
                 SELECT d.vehicle_id, d.status,
                        EXISTS(SELECT 1 FROM trips t WHERE t.driver_id = d.id AND t.status IN ('Matched','InProgress'))
+                       , d.license_number, d.license_expiry
                 FROM drivers d WHERE d.id = $driverId
                 """, ("$driverId", driverId));
             using var driverReader = driverCommand.ExecuteReader();
@@ -547,8 +633,13 @@ public static class Store
             var vehicleId = driverReader.IsDBNull(0) ? (long?)null : driverReader.GetInt64(0);
             var active = driverReader.GetString(1) == "Active";
             var busy = driverReader.GetInt64(2) == 1;
+            var license = NullableString(driverReader, 3);
+            var expiry = NullableString(driverReader, 4);
             driverReader.Close();
             if (!active) { Execute(connection, "COMMIT"); return new(null, "Tài xế đang tạm nghỉ."); }
+            if (string.IsNullOrWhiteSpace(license) || string.IsNullOrWhiteSpace(expiry) ||
+                string.CompareOrdinal(expiry, Today.ToString("yyyy-MM-dd")) < 0)
+            { Execute(connection, "COMMIT"); return new(null, "Tài xế thiếu giấy phép hoặc giấy phép đã hết hạn."); }
             if (!vehicleId.HasValue) { Execute(connection, "COMMIT"); return new(null, "Hãy gán xe cho tài xế trước khi phân công."); }
             if (busy) { Execute(connection, "COMMIT"); return new(null, "Tài xế đang có chuyến khác."); }
             using var vehicleCheck = Command(connection, "SELECT status FROM vehicles WHERE id = $id", ("$id", vehicleId.Value));
